@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   HistoryResult,
@@ -41,6 +41,8 @@ function summarizeResult(result: TestResult): TestResult {
  * writes go through a temp file + rename so a crash never truncates the file.
  */
 export class ProviderStore {
+  private writeQueue: Promise<void> = Promise.resolve();
+
   private constructor(
     private readonly file: string,
     private providers: Provider[],
@@ -473,16 +475,29 @@ export class ProviderStore {
   }
 
   private async persist(): Promise<void> {
-    const payload: StoreFile = {
-      version: 4,
-      providers: this.providers,
-      models: this.models,
-      history: this.history,
-      mcpServers: this.mcpServers,
-      mcpHistory: this.mcpHistory,
-    };
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8');
-    await rename(tmp, this.file);
+    // Serialize writes: concurrent requests share one temp path, and a second
+    // rename would otherwise fail after the first write consumed it.
+    const write = this.writeQueue
+      .catch(() => undefined)
+      .then(async () => {
+        const payload: StoreFile = {
+          version: 4,
+          providers: this.providers,
+          models: this.models,
+          history: this.history,
+          mcpServers: this.mcpServers,
+          mcpHistory: this.mcpHistory,
+        };
+        const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8');
+          await rename(tmp, this.file);
+        } catch (error) {
+          await rm(tmp, { force: true }).catch(() => undefined);
+          throw error;
+        }
+      });
+    this.writeQueue = write;
+    await write;
   }
 }
