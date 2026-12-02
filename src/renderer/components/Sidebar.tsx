@@ -28,6 +28,8 @@ interface SidebarProps {
   onNewMcp: () => void;
   onEditMcp: (server: McpServerConfig) => void;
   onDeleteMcp: (id: string) => void;
+  themeLabel: string;
+  onOpenSettings: () => void;
 }
 
 function statusClass(provider: PublicProvider, checking: boolean): string {
@@ -69,6 +71,29 @@ function DeleteIcon() {
       <path d="M19 6l-1 14H6L5 6" />
       <path d="M10 11v6" />
       <path d="M14 11v6" />
+    </svg>
+  );
+}
+
+function SettingsIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 6h8" />
+      <path d="M16 6h4" />
+      <circle cx="14" cy="6" r="2" />
+      <path d="M4 12h2" />
+      <path d="M10 12h10" />
+      <circle cx="8" cy="12" r="2" />
+      <path d="M4 18h8" />
+      <path d="M16 18h4" />
+      <circle cx="14" cy="18" r="2" />
     </svg>
   );
 }
@@ -345,6 +370,19 @@ export function Sidebar(props: SidebarProps) {
           </div>
         </div>
       )}
+
+      <div className="sidebar-global">
+        <button
+          id="btn-global-settings"
+          className="sidebar-settings"
+          type="button"
+          onClick={props.onOpenSettings}
+        >
+          <SettingsIcon />
+          <span className="sidebar-settings-label">全局设置</span>
+          <span className="sidebar-settings-theme">{props.themeLabel}</span>
+        </button>
+      </div>
     </aside>
   );
 }

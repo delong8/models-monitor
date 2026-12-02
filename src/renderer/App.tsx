@@ -4,6 +4,7 @@ import { AddModelModal } from './components/AddModelModal';
 import { ConfigDrawer } from './components/ConfigDrawer';
 import { DeepInfoModal } from './components/DeepInfoModal';
 import { DetailDrawer } from './components/DetailDrawer';
+import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { HistoryPanel } from './components/HistoryPanel';
 import { McpCallDrawer } from './components/McpCallDrawer';
 import { McpDrawer } from './components/McpDrawer';
@@ -35,6 +36,7 @@ import type {
   TestResponse,
   TestResult,
 } from './types';
+import { themeLabel, useTheme } from './theme';
 import { DEFAULT_PROMPT, HISTORY_PAGE_SIZE } from './utils';
 
 type ToastKind = 'info' | 'ok' | 'error' | 'warn';
@@ -44,6 +46,8 @@ export function App() {
   const [providers, setProviders] = useState<PublicProvider[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'providers' | 'mcp'>('providers');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { preference: themePreference, resolved: resolvedTheme, setPreference } = useTheme();
 
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [mcpSelectedId, setMcpSelectedId] = useState<string | null>(null);
@@ -361,7 +365,8 @@ export function App() {
         deepInfo ||
         addModelOpen ||
         mcpDrawerOpen ||
-        mcpDetailRecord,
+        mcpDetailRecord ||
+        settingsOpen,
     );
     document.body.classList.toggle('modal-open', hasOverlay);
   }, [
@@ -372,11 +377,16 @@ export function App() {
     addModelOpen,
     mcpDrawerOpen,
     mcpDetailRecord,
+    settingsOpen,
   ]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
       if (mcpDetailRecord) {
         setMcpDetailRecord(null);
         return;
@@ -414,6 +424,7 @@ export function App() {
     addModelOpen,
     mcpDrawerOpen,
     mcpDetailRecord,
+    settingsOpen,
   ]);
 
   const selectProvider = (id: string) => setSelectedId(id);
@@ -1064,6 +1075,8 @@ export function App() {
           onNewMcp={() => openMcpDrawer(null)}
           onEditMcp={openMcpDrawer}
           onDeleteMcp={(id) => void deleteMcpServer(id)}
+          themeLabel={themeLabel(themePreference)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         {sidebarTab === 'mcp' ? (
@@ -1228,6 +1241,15 @@ export function App() {
           providerHasKey={selectedProvider?.hasApiKey ?? false}
           timeoutMs={timeoutMs}
           onClose={() => setModelInfo(null)}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <GlobalSettingsModal
+          preference={themePreference}
+          resolved={resolvedTheme}
+          onChange={setPreference}
+          onClose={() => setSettingsOpen(false)}
         />
       ) : null}
 
