@@ -65,6 +65,66 @@ export interface Provider {
   lastCheck?: ProviderCheck;
 }
 
+export type McpTransport = 'stdio' | 'sse' | 'http';
+
+/** A saved MCP server definition. Only configuration is stored; nothing is launched. */
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type McpServerInput = Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>;
+
+export interface McpHandshake {
+  ok: boolean;
+  protocolVersion?: string;
+  sessionId?: string;
+  serverInfo?: unknown;
+  error?: string;
+}
+
+/** The JSON-RPC request that was sent to an MCP server, with secrets masked. */
+export interface McpCallRequestDetail {
+  transport: McpTransport;
+  httpMethod?: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+  headers?: Record<string, string>;
+  body?: unknown;
+  rawBody?: string;
+}
+
+export interface McpCallOutcome {
+  ok: boolean;
+  testedAt: string;
+  latencyMs: number;
+  method: string;
+  status?: number;
+  result?: unknown;
+  error?: string;
+  request: McpCallRequestDetail;
+  responseHeaders?: Record<string, string>;
+  responseBody?: string;
+  responseTruncated?: boolean;
+  handshake?: McpHandshake;
+}
+
+export interface McpCallRecord extends McpCallOutcome {
+  id: string;
+  mcpServerId: string;
+  mcpServerName: string;
+}
+
 /** A provider as exposed to the browser: the key itself never leaves the server. */
 export interface PublicProvider extends Omit<Provider, 'apiKey'> {
   apiKeyMasked: string;

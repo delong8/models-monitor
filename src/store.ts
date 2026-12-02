@@ -4,6 +4,10 @@ import path from 'node:path';
 import type {
   HistoryResult,
   ImportProviderInput,
+  McpCallOutcome,
+  McpCallRecord,
+  McpServerConfig,
+  McpServerInput,
   ModelConfig,
   Provider,
   ProviderCheck,
@@ -20,6 +24,8 @@ interface StoreFile {
   providers: Provider[];
   models: ModelConfig[];
   history: TestRecord[];
+  mcpServers: McpServerConfig[];
+  mcpHistory: McpCallRecord[];
 }
 
 /** Provider shape written before models were split out (store version 1). */
@@ -40,6 +46,8 @@ export class ProviderStore {
     private providers: Provider[],
     private models: ModelConfig[],
     private history: TestRecord[],
+    private mcpServers: McpServerConfig[],
+    private mcpHistory: McpCallRecord[],
   ) {}
 
   static async open(dataDir: string): Promise<ProviderStore> {
@@ -49,12 +57,17 @@ export class ProviderStore {
     let providers: Provider[] = [];
     let models: ModelConfig[] = [];
     let history: TestRecord[] = [];
+    let mcpServers: McpServerConfig[] = [];
+    let mcpHistory: McpCallRecord[] = [];
     let migrated = false;
 
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<StoreFile>;
       if (Array.isArray(parsed.models)) models = parsed.models;
       if (Array.isArray(parsed.history)) history = parsed.history;
+      if (Array.isArray(parsed.mcpServers)) mcpServers = parsed.mcpServers;
+      if (Array.isArray(parsed.mcpHistory)) mcpHistory = parsed.mcpHistory;
+      if (parsed.version !== 4) migrated = true;
 
       if (Array.isArray(parsed.providers)) {
         for (const raw of parsed.providers as LegacyProvider[]) {
@@ -91,7 +104,7 @@ export class ProviderStore {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
 
-    const store = new ProviderStore(file, providers, models, history);
+    const store = new ProviderStore(file, providers, models, history, mcpServers, mcpHistory);
     if (migrated) await store.persist();
     return store;
   }
@@ -279,6 +292,90 @@ export class ProviderStore {
     return { imported, skipped, models };
   }
 
+  listMcpServers(): McpServerConfig[] {
+    return [...this.mcpServers];
+  }
+
+  getMcpServer(id: string): McpServerConfig | undefined {
+    return this.mcpServers.find((server) => server.id === id);
+  }
+
+  async createMcpServer(input: McpServerInput): Promise<McpServerConfig> {
+    const now = new Date().toISOString();
+    const server: McpServerConfig = {
+      id: randomUUID(),
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.mcpServers.unshift(server);
+    await this.persist();
+    return server;
+  }
+
+  async updateMcpServer(
+    id: string,
+    input: McpServerInput,
+  ): Promise<McpServerConfig | undefined> {
+    const server = this.getMcpServer(id);
+    if (!server) return undefined;
+
+    Object.assign(server, input, { updatedAt: new Date().toISOString() });
+    await this.persist();
+    return server;
+  }
+
+  async removeMcpServer(id: string): Promise<boolean> {
+    const index = this.mcpServers.findIndex((server) => server.id === id);
+    if (index === -1) return false;
+
+    this.mcpServers.splice(index, 1);
+    this.mcpHistory = this.mcpHistory.filter((record) => record.mcpServerId !== id);
+    await this.persist();
+    return true;
+  }
+
+  mcpHistoryList(serverId: string, limit = 20, offset = 0): McpCallRecord[] {
+    const size = Math.max(1, Math.min(limit, HISTORY_LIMIT));
+    const start = Math.max(0, offset);
+    return this.mcpHistory
+      .filter((record) => record.mcpServerId === serverId)
+      .slice(start, start + size);
+  }
+
+  mcpHistoryCount(serverId: string): number {
+    return this.mcpHistory.filter((record) => record.mcpServerId === serverId).length;
+  }
+
+  async clearMcpHistory(serverId: string): Promise<number> {
+    const before = this.mcpHistory.length;
+    this.mcpHistory = this.mcpHistory.filter(
+      (record) => record.mcpServerId !== serverId,
+    );
+    const removed = before - this.mcpHistory.length;
+    if (removed > 0) await this.persist();
+    return removed;
+  }
+
+  async recordMcpCall(
+    serverId: string,
+    serverName: string,
+    outcome: McpCallOutcome,
+  ): Promise<McpCallRecord> {
+    const record: McpCallRecord = {
+      id: randomUUID(),
+      mcpServerId: serverId,
+      mcpServerName: serverName,
+      ...outcome,
+    };
+    this.mcpHistory.unshift(record);
+    if (this.mcpHistory.length > HISTORY_LIMIT) {
+      this.mcpHistory.length = HISTORY_LIMIT;
+    }
+    await this.persist();
+    return record;
+  }
+
   async recordTest(
     providerId: string | null,
     providerName: string,
@@ -377,10 +474,12 @@ export class ProviderStore {
 
   private async persist(): Promise<void> {
     const payload: StoreFile = {
-      version: 2,
+      version: 4,
       providers: this.providers,
       models: this.models,
       history: this.history,
+      mcpServers: this.mcpServers,
+      mcpHistory: this.mcpHistory,
     };
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8');

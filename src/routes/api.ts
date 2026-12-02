@@ -15,6 +15,10 @@ import {
   type ModelProfile,
 } from '../models/identify.js';
 import {
+  MCP_DEFAULT_TIMEOUT_MS,
+  testMcpServer,
+} from '../mcp/client.js';
+import {
   buildProbes,
   interpretProbe,
   type DeepProbeResult,
@@ -23,6 +27,8 @@ import type { ProviderStore } from '../store.js';
 import type {
   HistoryResult,
   ImportProviderInput,
+  McpServerInput,
+  McpTransport,
   ModelListResult,
   Provider,
   ProviderCheck,
@@ -37,6 +43,23 @@ interface ProviderBody {
   kind?: unknown;
   baseUrl?: unknown;
   apiKey?: unknown;
+}
+
+interface McpTestBody {
+  method?: unknown;
+  params?: unknown;
+  timeoutMs?: unknown;
+}
+
+interface McpServerBody {
+  name?: unknown;
+  description?: unknown;
+  transport?: unknown;
+  command?: unknown;
+  args?: unknown;
+  env?: unknown;
+  url?: unknown;
+  headers?: unknown;
 }
 
 interface ImportEntry extends ProviderBody {
@@ -129,6 +152,44 @@ const deepProbeBodySchema = {
   },
 } as const;
 
+const mcpTestBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['method'],
+  properties: {
+    method: { type: 'string', minLength: 1, maxLength: 100 },
+    params: {},
+    timeoutMs: { type: 'integer', minimum: 1_000, maximum: 120_000 },
+  },
+} as const;
+
+const mcpServerBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string' },
+    description: { type: 'string' },
+    transport: { type: 'string', enum: ['stdio', 'sse', 'http'] },
+    command: { type: 'string' },
+    args: {
+      type: 'array',
+      maxItems: 100,
+      items: { type: 'string', maxLength: 1000 },
+    },
+    env: {
+      type: 'object',
+      maxProperties: 50,
+      additionalProperties: { type: 'string', maxLength: 4000 },
+    },
+    url: { type: 'string' },
+    headers: {
+      type: 'object',
+      maxProperties: 50,
+      additionalProperties: { type: 'string', maxLength: 4000 },
+    },
+  },
+} as const;
+
 const importBodySchema = {
   type: 'object',
   required: ['providers'],
@@ -156,6 +217,90 @@ const importBodySchema = {
     },
   },
 } as const;
+
+function parseMcpTransport(value: unknown): McpTransport {
+  if (value === 'stdio' || value === 'sse' || value === 'http') return value;
+  throw new HttpError(400, 'transport 必须是 "stdio"、"sse" 或 "http"');
+}
+
+function parseStringMap(value: unknown, field: string): Record<string, string> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HttpError(400, `${field} 必须是键值对象`);
+  }
+
+  const result: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(value as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key) throw new HttpError(400, `${field} 的键不能为空`);
+    if (key.length > 100) throw new HttpError(400, `${field} 的键过长（上限 100 字符）`);
+    if (typeof rawValue !== 'string') {
+      throw new HttpError(400, `${field}.${key} 必须是字符串`);
+    }
+    if (rawValue.length > 4000) {
+      throw new HttpError(400, `${field}.${key} 过长（上限 4000 字符）`);
+    }
+    result[key] = rawValue;
+  }
+  return result;
+}
+
+/** Normalizes one MCP definition, dropping fields that do not apply to its transport. */
+function parseMcpServerInput(body: McpServerBody): McpServerInput {
+  const name = requireText(body.name, 'name', 80);
+  const description =
+    typeof body.description === 'string' ? body.description.trim() : '';
+  if (description.length > 300) {
+    throw new HttpError(400, 'description 过长（上限 300 字符）');
+  }
+
+  const transport = parseMcpTransport(body.transport);
+  const args =
+    body.args === undefined
+      ? []
+      : Array.isArray(body.args)
+        ? body.args
+            .filter((entry): entry is string => typeof entry === 'string')
+            .map((entry) => entry.trim())
+            .filter(Boolean)
+        : [];
+
+  if (transport === 'stdio') {
+    const command = requireText(body.command, 'command', 1000);
+    return {
+      name,
+      description,
+      transport,
+      command,
+      args,
+      env: parseStringMap(body.env, 'env'),
+      url: '',
+      headers: {},
+    };
+  }
+
+  const url = requireText(body.url, 'url', 1000);
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new HttpError(400, 'url 不是合法的 URL');
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new HttpError(400, 'url 必须以 http:// 或 https:// 开头');
+  }
+
+  return {
+    name,
+    description,
+    transport,
+    command: '',
+    args: [],
+    env: {},
+    url,
+    headers: parseStringMap(body.headers, 'headers'),
+  };
+}
 
 function parseKind(value: unknown): ProviderKind {
   if (value === 'openai' || value === 'anthropic') return value;
@@ -375,6 +520,97 @@ export async function registerApiRoutes(
     if (!removed) throw new HttpError(404, '模型记录不存在');
     return { ok: true };
   });
+
+  app.get('/api/mcp-servers', async () => ({
+    servers: store.listMcpServers(),
+  }));
+
+  app.post<{ Body: McpServerBody }>(
+    '/api/mcp-servers',
+    { schema: { body: mcpServerBodySchema } },
+    async (request, reply) => {
+      const mcpServer = await store.createMcpServer(parseMcpServerInput(request.body));
+      reply.code(201);
+      return { server: mcpServer };
+    },
+  );
+
+  app.put<{ Params: { id: string }; Body: McpServerBody }>(
+    '/api/mcp-servers/:id',
+    { schema: { body: mcpServerBodySchema } },
+    async (request) => {
+      const current = store.getMcpServer(request.params.id);
+      if (!current) throw new HttpError(404, 'MCP 服务不存在');
+      const updated = await store.updateMcpServer(
+        current.id,
+        parseMcpServerInput(request.body),
+      );
+      if (!updated) throw new HttpError(404, 'MCP 服务不存在');
+      return { server: updated };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/mcp-servers/:id', async (request) => {
+    const removed = await store.removeMcpServer(request.params.id);
+    if (!removed) throw new HttpError(404, 'MCP 服务不存在');
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string }; Body: McpTestBody }>(
+    '/api/mcp-servers/:id/test',
+    { schema: { body: mcpTestBodySchema } },
+    async (request) => {
+      const server = store.getMcpServer(request.params.id);
+      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+
+      const method = requireText(request.body.method, 'method', 100);
+      const timeoutMs =
+        typeof request.body.timeoutMs === 'number'
+          ? request.body.timeoutMs
+          : MCP_DEFAULT_TIMEOUT_MS;
+
+      const outcome = await testMcpServer(server, {
+        method,
+        timeoutMs,
+        ...(request.body.params !== undefined ? { params: request.body.params } : {}),
+      });
+      // The server may have been deleted while the call was running.
+      if (!store.getMcpServer(server.id)) throw new HttpError(404, 'MCP 服务已删除');
+      const record = await store.recordMcpCall(server.id, server.name, outcome);
+      return { record };
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { limit?: string; offset?: string } }>(
+    '/api/mcp-servers/:id/history',
+    async (request) => {
+      const server = store.getMcpServer(request.params.id);
+      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+
+      const requested = Number(request.query.limit);
+      const limit = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 20;
+      const requestedOffset = Number(request.query.offset);
+      const offset =
+        Number.isFinite(requestedOffset) && requestedOffset > 0
+          ? Math.floor(requestedOffset)
+          : 0;
+
+      return {
+        history: store.mcpHistoryList(server.id, limit, offset),
+        total: store.mcpHistoryCount(server.id),
+      };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/mcp-servers/:id/history',
+    async (request) => {
+      const server = store.getMcpServer(request.params.id);
+      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+      const removed = await store.clearMcpHistory(server.id);
+      return { removed };
+    },
+  );
 
 /**
  * Provider-level connectivity check: calls the model listing endpoint.
