@@ -1,0 +1,300 @@
+# Models Monitor
+
+配置大模型 Provider，并在浏览器里一键验证连通性。后端 **Fastify 5 + TypeScript**，前端 **React 19 + Vite**，生产构建由 Fastify 直接托管。
+
+![界面预览](./docs/preview.png)
+
+## 功能
+
+- **Provider 与 Model 分开记录**：Provider 只保存连接信息（名称、协议、Base URL、API Key），模型单独归属到 Provider
+- 支持两种协议：
+  - **OpenAI 兼容** — 对话 `POST {baseUrl}/chat/completions`，模型列表 `GET {baseUrl}/models`
+  - **Anthropic** — 对话 `POST {baseUrl}/messages`，模型列表 `GET {baseUrl}/models`（带 `anthropic-version`）
+- **Provider 连通性检测**：不需要模型，直接调用模型列表接口，显示状态、延迟与模型数量
+- **模型全部测试**：按当前 Provider 的模型列表逐个测试（自动选择对话 / 向量 / 重排接口），测试过程中的每条请求都会实时出现在「请求记录」中，并汇总成功与失败数量
+- 选中 Provider 后自动拉取支持的模型列表；模型以多列表格展示（模型、类型、状态、延迟、上次测试、操作），每行可展开查看能力、Token 限制、思考级别与最近测试详情，点击选中或手动输入模型 ID 后执行可用性测试（按模型类型自动选择接口）
+- 「检测全部」批量检测所有 Provider 的连通性
+- **请求记录**：自动保存所有出站请求（对话测试、Provider 检测 / 模型发现），按 20 条/页从新到旧分页展示，新记录带入场动画；点击记录从右侧抽屉查看完整请求与响应，支持结构化 / 原始报文两种视图，并可一键复制为 cURL；可清除当前 Provider 的记录
+- **模型识别**：读取上游 `/models` 元数据，结合协议与模型命名规则推断类型、可选参数、内容类型与响应解析字段
+- **深度识别**：在模型表格行内发送少量极小探测请求，实测文本 / 图片输入、JSON 模式、工具调用、流式输出、推理参数等能力
+- 配置导出 / 导入：把 Provider 及其模型保存为本地 JSON 文件，或从文件恢复（去重合并）
+- API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
+- **三栏首页**：左侧 Provider 列表、中间当前 Provider 的模型列表、右侧该 Provider 的请求记录
+- 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部
+- **Provider 配置抽屉**：通过左侧 Provider 行内的编辑图标、双击 Provider 或「新建 Provider」打开右侧抽屉，完成创建、编辑、删除与连通性检测；选中 Provider 只更新中间与右侧内容，不遮挡主界面
+- 响应式界面，桌面三栏、窄屏自动堆叠；支持深色系统主题
+
+## 快速开始
+
+要求 Node.js ≥ 20.19，包管理器推荐 pnpm（npm 亦可）。
+
+```bash
+pnpm install
+pnpm dev
+```
+
+开发模式会同时启动 API（`127.0.0.1:8787`）与 Vite 前端（`127.0.0.1:5173`），打开 **http://127.0.0.1:5173** ，`/api` 请求由 Vite 代理到后端，前端支持热更新。
+
+生产模式：
+
+```bash
+pnpm build      # 编译服务端 + 构建前端到 dist/public
+pnpm start      # 访问 http://127.0.0.1:8787
+```
+
+## 没有 API Key？用内置 mock 跑通全流程
+
+```bash
+pnpm mock       # 终端 A：http://127.0.0.1:4010/v1
+pnpm dev        # 终端 B，浏览器打开 http://127.0.0.1:5173
+```
+
+在界面中新建 Provider，协议选择 **OpenAI 兼容**，Base URL 填 `http://127.0.0.1:4010/v1`，API Key 随便填（mock 会校验是否携带 Key），保存后会自动检测并列出 mock 返回的 5 个模型（对话、推理、向量、重排）；点击任一模型再点「测试模型」即可看到对应类型的结果。把 Base URL 改成 `http://127.0.0.1:4998/v1` 可以观察失败态。
+
+mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `8787` | 监听端口 |
+| `HOST` | `127.0.0.1` | 监听地址。仅本机使用时不要改成 `0.0.0.0` |
+| `DATA_DIR` | `./data` | Provider、模型与历史记录存放目录（`providers.json`） |
+| `LOG_LEVEL` | `info` | Pino 日志级别 |
+
+## 请求细节
+
+- **Provider 检测**：调用 `GET {baseUrl}/models`（Anthropic 附带 `anthropic-version`），只需要 Base URL + Key，不需要模型；返回的模型列表会直接用于界面展示。
+- **模型测试**：按模型类型自动选择探测方式，避免用错接口：
+  - **对话 / 推理**：`POST {baseUrl}/chat/completions`（Anthropic 为 `/messages`），发送极短对话（默认提示词 `连通性测试：请只回复 OK。`，`max_tokens` 64）
+  - **向量**：`POST {baseUrl}/embeddings`，`input` 为一段短文本，校验响应中的向量数组并展示维度
+  - **重排**：`POST {baseUrl}/rerank`，`query` + 两段文档 + `top_n`，校验 `results[].relevance_score` 并展示最高相关度
+  - **图像 / 语音**：暂不发送请求，直接提示当前不支持该类型的可用性测试
+  - 默认超时 20s，可在界面「测试参数」中调整（1s–120s）
+  - 未填写 API Key 时不发送认证头，因此本地 Ollama / vLLM 可直接使用
+  - Base URL 需要填 API 根路径，如 `https://api.openai.com/v1`；如果误填成完整端点也能识别
+  - 请求失败不会抛异常，统一返回结构化结果
+
+## 导出 / 导入配置
+
+- 「导出配置」把全部 Provider（名称、协议、Base URL、API Key）及其模型列表下载为 `models-monitor-config-YYYY-MM-DD.json`（`version: 2`）。文件包含完整 Key，导出前会二次确认，请妥善保管。
+- 「导入配置」选择该 JSON 文件即可恢复：Provider 按「协议 + Base URL + 名称」合并，已有 Provider 只补齐缺失的模型，**不会**删除或覆盖；同时兼容旧版（`version: 1`，Provider 内嵌 `model`）文件。
+
+配置本身仍会自动写入 `DATA_DIR/providers.json`，导出只用于备份或迁移，不包含测试历史。
+
+## 查看请求记录
+
+右侧「请求记录」只展示当前选中 Provider 的请求；未选择 Provider 时为空。列表从新到旧排序、每页 20 条，底部提供上一页 / 下一页与总数；产生新请求时若停留在第 1 页，新条目会从顶部滑入，旧记录平滑下移一行（其他页会自动回到第 1 页）。标题栏的「清空」按钮可以清除当前 Provider 的全部请求记录（二次确认，不影响其他 Provider）。记录覆盖两类上游请求：
+
+- **对话测试**：`POST {baseUrl}/chat/completions` 或 `POST {baseUrl}/messages`
+- **向量测试**：`POST {baseUrl}/embeddings`
+- **重排测试**：`POST {baseUrl}/rerank`
+- **模型发现 / Provider 检测**：`GET {baseUrl}/models`（选择 Provider、获取模型列表、检测全部时都会记录）
+- **能力探测**：深度识别产生的每条探测请求（如 JSON 模式、图片输入、流式输出）单独记录
+
+点击任意记录，右侧滑出详情抽屉：
+
+- 结果：成功/失败、HTTP 状态码、延迟；对话记录展示回复与 token 用量，向量记录展示向量维度，重排记录展示最高相关度，模型发现记录展示模型列表
+- 请求：方法、协议、完整 URL、Base URL、超时、认证方式；对话记录额外有模型、`max_tokens`、提示词与实际请求体
+- 请求头（`authorization` / `x-api-key` 已脱敏）
+- 响应头与响应原文（原样保存，失败响应也会保存；超过 256KB 截断并在标题标注）
+
+记录随历史一起持久化（最近 500 条）；旧版本记录没有这些字段，会提示“未保存完整请求 / 响应内容”。抽屉支持 Esc 或点击遮罩关闭。
+
+抽屉宽度为 760px（窄屏自动全宽），顶部可在两种视图间切换：
+
+- **结构化**：分区块展示结果、请求参数、请求头、提示词、请求体、响应头与响应原文
+- **原始报文**：按实际发送内容展示请求（方法 + 完整 URL、请求头、实际发送的请求体）与响应（状态行、响应头、原始响应体）；请求头中的 API Key 仍为脱敏值
+
+抽屉右上角的「复制 cURL」会根据当前记录生成命令（方法、URL、请求头、请求体，GET / POST 都支持）并写入剪贴板。由于 API Key 是脱敏值，执行前需要替换成真实 Key。
+
+![原始报文](./docs/raw-message.png)
+
+![模型发现请求详情](./docs/model-list-detail.png)
+
+![对话请求详情](./docs/request-detail.png)
+
+## Provider 配置与模型列表
+
+首页三栏分别是：Provider 列表、当前 Provider 的模型、当前 Provider 的请求记录。
+
+- 点击左侧 Provider 只切换选中项：中间列展示它的模型，右侧列展示它的请求记录
+- 每个 Provider 行右侧有两个图标按钮：「编辑」直接打开配置抽屉，「删除」二次确认后删除该 Provider
+- 点左侧 Provider 行内的编辑图标，或双击 Provider，或点左侧栏底部的「新建 Provider」，打开右侧配置抽屉
+- 抽屉只包含连接配置（名称、协议、Base URL、API Key）与「保存 / 删除」；连通性检测在选中 Provider 或点「获取模型列表」时自动执行，不遮挡中间的模型列表
+- 抽屉支持 Esc、点击遮罩或「关闭」按钮退出；新建 Provider 不需要填写模型，保存后会自动检测并加载模型
+
+选中 Provider（或点击「获取模型列表」）会请求 `GET {baseUrl}/models`，同时完成两件事：
+
+- 连通性判断：鉴权失败、超时、拒连等会直接显示具体原因
+- 模型发现：返回的模型 ID 去重排序后列在中间的「模型」区域
+
+模型以表格展示：
+
+| 列 | 内容 |
+| --- | --- |
+| 模型 | 模型 ID |
+| 类型 | 服务端按名称推断的对话 / 推理 / 向量 / 重排 / 图像 / 语音类型 |
+| 状态 | 正常 / 失败 / 未测试 / 未记录 |
+| 延迟 | 最近一次测试的耗时 |
+| 上次测试 | 相对时间 |
+| 操作 | 「测试」「识别」以及已记录模型的「× 移除」 |
+
+模型表格旁的「全部测试」会按列表顺序逐个测试当前 Provider 的所有模型，测试过程中每条请求都会立即出现在右侧「请求记录」，按钮上显示「测试中 x/y」进度，结束后提示成功 / 失败数量。
+
+点击模型行首的箭头可展开该模型的详情：文本 / 图片 / 音频 / 视频能力、最大输入 / 输出与上下文窗口、思考级别，以及最近一次测试的状态、延迟、token 与回复（或错误）。多行可以同时展开；这些画像随 Provider 检测一次性加载，展开行不会额外请求上游。
+
+点击行会选中模型并回填输入框；操作列可以直接测试或打开模型识别。也可以在输入框手动填写未列出的模型 ID。只有点「测试模型」才会发送测试请求（按模型类型选择接口），成功后该模型会记录到 Provider 名下（表格显示状态与延迟）。「获取模型列表」会重新检测并拉取模型。
+
+![模型表格](./docs/model-table.png)
+
+## 模型识别
+
+点「测试模型」旁边的「模型识别」，会用当前 Provider 与模型请求 `GET {baseUrl}/models`，在弹窗中展示：
+
+- 基本信息：模型 ID、Provider、类型（对话 / 推理 / 向量 / 重排 / 图像 / 语音 / 未知）及识别依据
+- API 配置：按类型推断的接口地址（`/chat/completions`、`/messages`、`/embeddings` 等）、认证方式、测试超时与 `max_tokens`
+- **能力与限制**：是否支持文本 / 图片 / 音频 / 视频，以及最大输入 Token、最大输出 Token、上下文窗口
+- **思考级别**：可用的 reasoning levels（如 `minimal / low / medium / high`）、对应参数（`reasoning_effort`、`thinking_budget`、`enable_thinking` 等），并区分离散级别、开关、思考预算、固定推理与未知
+- 可选参数：按模型类型列出的常用参数与说明
+- 响应解析：当前工具会读取的响应字段
+- 上游元数据：`/models` 返回的该模型原始条目
+- 识别说明：推断依据、非对话模型的提示与局限说明
+
+能力、Token 限制与思考级别优先从上游元数据中解析（如 `architecture.input_modalities`、`modalities`、`capabilities`、`context_length`、`max_input_tokens`、`max_completion_tokens`、`reasoning_efforts`、`supported_parameters`、`reasoning` / `thinking` 等）。大多数 Provider 的 `/models` 只返回 `id / object / created / owned_by` 等基础字段；缺失时会按模型名称与常见规格推断，界面会逐项标注「上游元数据」或「推断参考值」，实际限制请以服务商为准。识别请求本身也会作为「模型发现」记录到请求历史。
+
+### 深度识别（能力探测）
+
+模型表格每行的「深度识别」会在确认后向该模型发送少量极小请求，实际探测：
+
+- 文本对话（基线）
+- JSON 模式（`response_format`）
+- 工具调用（tools）
+- 图片输入（1×1 PNG data URI）
+- 流式输出（`stream: true`）
+- 推理参数（`reasoning_effort: low`）
+
+OpenAI 兼容模型共 6 个探测，Anthropic 会跳过 JSON 模式与推理参数（共 4 个）；每个请求输出不超过 16 tokens。探测前会提示预计请求数与可能费用。
+
+结果按项显示「支持 / 不支持 / 跳过 / 未确定」，并汇总多模态实测能力；探测请求记录为「能力探测」，**不会覆盖**模型的最近测试状态。Token 限制无法通过小请求验证，仍来自元数据或规格推断。
+
+![深度识别](./docs/deep-identify.png)
+
+![模型识别](./docs/model-identify.png)
+
+Provider 保存后会自动执行一次检测，因此新建 Provider 时不需要填写模型。
+
+## API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/health` | 健康检查 |
+| `GET` | `/api/providers` | Provider 列表（Key 脱敏，含各自模型） |
+| `GET` | `/api/providers/:id` | 单个 Provider |
+| `POST` | `/api/providers` | 新建，body：`{ name, kind, baseUrl, apiKey? }`（不需要模型） |
+| `PUT` | `/api/providers/:id` | 更新；`apiKey` 省略或为空表示保留原值 |
+| `DELETE` | `/api/providers/:id` | 删除（同时清理其模型与历史记录） |
+| `POST` | `/api/provider-check` | 检测 Provider 连通性并返回模型列表 |
+| `POST` | `/api/test` | 按模型类型发起可用性测试（对话 / 向量 / 重排，自动记录模型） |
+| `POST` | `/api/models` | 仅拉取模型列表，不落库 |
+| `POST` | `/api/model-info` | 读取模型元数据并推断类型 / 参数 / 内容范围 |
+| `POST` | `/api/model-deep-info` | 深度能力探测（少量实测请求，结果记入请求记录） |
+| `DELETE` | `/api/models/:id` | 移除某个模型记录 |
+| `GET` | `/api/config/export` | 导出全部 Provider + 模型（含完整 API Key） |
+| `POST` | `/api/config/import` | 导入配置并合并，body：`{ providers: [...] }` |
+| `GET` | `/api/history?limit=20&offset=0&providerId=…` | 分页请求记录（从新到旧），返回 `{ history, total }`；含完整请求与响应（Key 脱敏、响应体上限 256KB） |
+| `DELETE` | `/api/history?providerId=…` | 清除指定 Provider 的请求记录；省略 `providerId` 时清空全部记录 |
+
+`POST /api/provider-check` 只需要连接信息，不需要模型：
+
+```jsonc
+{ "providerId": "…" }        // 或 { kind: "openai", baseUrl: "https://api.deepseek.com/v1", apiKey: "sk-…" }
+
+// 返回
+{
+  "check": { "ok": true, "latencyMs": 120, "status": 200, "modelCount": 12 },
+  "models": ["deepseek-chat", "…"],
+  "provider": { "id": "…", "lastCheck": { "…": "同上" }, "models": [] }
+}
+```
+
+`POST /api/test` 的 body（`model` 必填）：
+
+```jsonc
+{
+  "providerId": "…",          // 可选：带上则使用已保存配置并把结果记到该 Provider 的模型下
+  "kind": "openai",           // openai | anthropic
+  "baseUrl": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",   // 必填
+  "apiKey": "sk-…",           // 可选：缺省时使用已保存的 Key
+  "prompt": "只回复 OK",       // 可选
+  "timeoutMs": 20000,         // 可选，1000–120000
+  "maxTokens": 64             // 可选
+}
+```
+
+返回示例：
+
+```json
+{
+  "result": {
+    "ok": true,
+    "testedAt": "2026-12-01T07:21:31.579Z",
+    "latencyMs": 812,
+    "status": 200,
+    "model": "deepseek-chat",
+    "reply": "OK",
+    "usage": { "inputTokens": 12, "outputTokens": 2 }
+  },
+  "provider": {
+    "id": "…",
+    "lastCheck": { "ok": true, "modelCount": 12 },
+    "models": [{ "name": "deepseek-chat", "lastTest": { "…": "同上" } }]
+  }
+}
+```
+
+`POST /api/models` 的 body 与检测接口类似，仅返回 `{ result: { ok, models, … } }`，不会修改 Provider：
+
+```json
+{ "providerId": "…", "kind": "openai", "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-…" }
+```
+
+## 数据模型
+
+`providers.json` 中保存三部分数据：
+
+- `providers`：连接配置，不包含模型
+- `models`：`{ providerId, name, lastTest }`，在模型被测试后写入（也可由导入生成）
+- `history`：每次上游请求（对话 / 向量 / 重排测试或模型发现）的完整请求 / 响应
+
+文件 `version` 为 2。旧版数据（Provider 内嵌 `model` 字段）在启动时会自动迁移成独立 Model 记录，无需手动处理。
+
+## 目录结构
+
+```
+src/                 # Fastify API
+  server.ts          # 启动入口（端口 / 优雅退出）
+  app.ts             # Fastify 实例、静态资源、错误处理
+  store.ts           # JSON 文件存储（临时文件 + rename 原子写入）
+  llm/client.ts      # OpenAI / Anthropic 探测请求与错误归一化
+  models/identify.ts # 模型类型 / 能力推断
+  routes/api.ts      # REST 路由
+  types.ts / util.ts / errors.ts
+web/                 # React 前端（Vite）
+  index.html
+  src/main.tsx       # 入口
+  src/App.tsx        # 状态与数据加载
+  src/components/    # 侧栏、模型表格、请求记录、抽屉、弹窗
+  src/styles.css     # 界面样式
+scripts/
+  mock-provider.mjs  # 本地 mock，OpenAI + Anthropic + embedding + rerank
+dist/public/         # pnpm build 生成的前端静态资源（Fastify 托管）
+```
+
+## 安全说明
+
+- 这是**本机开发工具**：默认只监听 `127.0.0.1`，接口没有鉴权。不要直接暴露到公网；如需远程访问，请自行加反向代理与认证。
+- API Key 以明文保存在 `data/providers.json`（该目录已在 `.gitignore` 中），请勿把数据目录提交到版本库；历史记录里的请求头只保存脱敏后的 Key；导出的配置文件同样包含明文 Key，请勿上传或共享。
+- 历史记录会保存响应头与响应原文（可能包含模型输出），这些内容只保存在本地数据文件里。
+- 服务端不会把完整 Key 返回给浏览器，日志也不记录请求体。

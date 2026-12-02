@@ -1,0 +1,35 @@
+{
+  "name": "models-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Configure LLM providers and test their connectivity from a web UI",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,green \"pnpm dev:api\" \"pnpm dev:web\"",
+    "dev:api": "tsx watch src/server.ts",
+    "dev:web": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "mock": "node scripts/mock-provider.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3",
+    "vite": "^8.4.0"
+  }
+}

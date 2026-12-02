@@ -1,0 +1,363 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  HistoryResult,
+  ImportProviderInput,
+  ModelConfig,
+  Provider,
+  ProviderCheck,
+  ProviderInput,
+  RequestDetail,
+  TestRecord,
+  TestResult,
+} from './types.js';
+
+const HISTORY_LIMIT = 500;
+
+interface StoreFile {
+  version: number;
+  providers: Provider[];
+  models: ModelConfig[];
+  history: TestRecord[];
+}
+
+/** Provider shape written before models were split out (store version 1). */
+type LegacyProvider = Provider & { model?: unknown; lastTest?: TestResult };
+
+function summarizeResult(result: TestResult): TestResult {
+  const { responseBody, responseHeaders, responseTruncated, ...summary } = result;
+  return summary;
+}
+
+/**
+ * Tiny JSON-file store. A local single-process tool does not need a database;
+ * writes go through a temp file + rename so a crash never truncates the file.
+ */
+export class ProviderStore {
+  private constructor(
+    private readonly file: string,
+    private providers: Provider[],
+    private models: ModelConfig[],
+    private history: TestRecord[],
+  ) {}
+
+  static async open(dataDir: string): Promise<ProviderStore> {
+    const file = path.resolve(dataDir, 'providers.json');
+    await mkdir(path.dirname(file), { recursive: true });
+
+    let providers: Provider[] = [];
+    let models: ModelConfig[] = [];
+    let history: TestRecord[] = [];
+    let migrated = false;
+
+    try {
+      const parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<StoreFile>;
+      if (Array.isArray(parsed.models)) models = parsed.models;
+      if (Array.isArray(parsed.history)) history = parsed.history;
+
+      if (Array.isArray(parsed.providers)) {
+        for (const raw of parsed.providers as LegacyProvider[]) {
+          const provider: LegacyProvider = { ...raw };
+
+          // v1 stored a single model + last test on the provider: move them into models.
+          const legacyModel = typeof provider.model === 'string' ? provider.model.trim() : '';
+          if (legacyModel) {
+            if (!models.some((entry) => entry.providerId === provider.id && entry.name === legacyModel)) {
+              models.push({
+                id: randomUUID(),
+                providerId: provider.id,
+                name: legacyModel,
+                createdAt: provider.createdAt,
+                updatedAt: provider.updatedAt,
+                ...(provider.lastTest ? { lastTest: summarizeResult(provider.lastTest) } : {}),
+              });
+            }
+            migrated = true;
+          }
+          if ('model' in provider) {
+            delete provider.model;
+            migrated = true;
+          }
+          if ('lastTest' in provider) {
+            delete provider.lastTest;
+            migrated = true;
+          }
+
+          providers.push(provider);
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+
+    const store = new ProviderStore(file, providers, models, history);
+    if (migrated) await store.persist();
+    return store;
+  }
+
+  list(): Provider[] {
+    return [...this.providers];
+  }
+
+  get(id: string): Provider | undefined {
+    return this.providers.find((provider) => provider.id === id);
+  }
+
+  modelsFor(providerId: string): ModelConfig[] {
+    return this.models
+      .filter((model) => model.providerId === providerId)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  historyList(limit = 20, providerId?: string, offset = 0): TestRecord[] {
+    const size = Math.max(1, Math.min(limit, HISTORY_LIMIT));
+    const start = Math.max(0, offset);
+    const records = providerId
+      ? this.history.filter((record) => record.providerId === providerId)
+      : this.history;
+    return records.slice(start, start + size);
+  }
+
+  historyCount(providerId?: string): number {
+    return providerId
+      ? this.history.filter((record) => record.providerId === providerId).length
+      : this.history.length;
+  }
+
+  /** Removes request history for one provider (or all providers when omitted). */
+  async clearHistory(providerId?: string): Promise<number> {
+    const before = this.history.length;
+    this.history = providerId
+      ? this.history.filter((record) => record.providerId !== providerId)
+      : [];
+    const removed = before - this.history.length;
+    if (removed > 0) await this.persist();
+    return removed;
+  }
+
+  async create(input: ProviderInput): Promise<Provider> {
+    const now = new Date().toISOString();
+    const provider: Provider = {
+      id: randomUUID(),
+      name: input.name,
+      kind: input.kind,
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey ?? '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.providers.unshift(provider);
+    await this.persist();
+    return provider;
+  }
+
+  async update(id: string, patch: Partial<ProviderInput>): Promise<Provider | undefined> {
+    const provider = this.get(id);
+    if (!provider) return undefined;
+
+    provider.name = patch.name ?? provider.name;
+    provider.kind = patch.kind ?? provider.kind;
+    provider.baseUrl = patch.baseUrl ?? provider.baseUrl;
+    if (patch.apiKey) provider.apiKey = patch.apiKey;
+    provider.updatedAt = new Date().toISOString();
+
+    await this.persist();
+    return provider;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const index = this.providers.findIndex((provider) => provider.id === id);
+    if (index === -1) return false;
+
+    this.providers.splice(index, 1);
+    this.models = this.models.filter((model) => model.providerId !== id);
+    this.history = this.history.filter((record) => record.providerId !== id);
+    await this.persist();
+    return true;
+  }
+
+  async setCheck(id: string, check: ProviderCheck): Promise<Provider | undefined> {
+    const provider = this.get(id);
+    if (!provider) return undefined;
+
+    provider.lastCheck = check;
+    provider.updatedAt = check.checkedAt;
+    await this.persist();
+    return provider;
+  }
+
+  async removeModel(id: string): Promise<boolean> {
+    const index = this.models.findIndex((model) => model.id === id);
+    if (index === -1) return false;
+
+    this.models.splice(index, 1);
+    await this.persist();
+    return true;
+  }
+
+  /**
+   * Adds providers (and their models) from an exported config file.
+   * Providers matching an existing one (kind + baseUrl + name) are reused and
+   * only their missing models are added, so importing the same file twice is a no-op.
+   */
+  async importProviders(
+    inputs: ImportProviderInput[],
+  ): Promise<{ imported: number; skipped: number; models: number }> {
+    const now = new Date().toISOString();
+    let imported = 0;
+    let skipped = 0;
+    let models = 0;
+
+    for (const input of inputs) {
+      let provider = this.providers.find(
+        (entry) =>
+          entry.kind === input.kind &&
+          entry.baseUrl === input.baseUrl &&
+          entry.name === input.name,
+      );
+
+      if (provider) {
+        skipped += 1;
+      } else {
+        provider = {
+          id: randomUUID(),
+          name: input.name,
+          kind: input.kind,
+          baseUrl: input.baseUrl,
+          apiKey: input.apiKey ?? '',
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.providers.unshift(provider);
+        imported += 1;
+      }
+
+      const providerId = provider.id;
+      for (const name of input.models) {
+        if (this.models.some((entry) => entry.providerId === providerId && entry.name === name)) {
+          continue;
+        }
+        this.models.push({
+          id: randomUUID(),
+          providerId,
+          name,
+          createdAt: now,
+          updatedAt: now,
+        });
+        models += 1;
+      }
+    }
+
+    if (imported > 0 || models > 0) await this.persist();
+    return { imported, skipped, models };
+  }
+
+  async recordTest(
+    providerId: string | null,
+    providerName: string,
+    model: string,
+    result: TestResult,
+    request?: RequestDetail,
+    requestType: 'chat' | 'embedding' | 'rerank' = 'chat',
+  ): Promise<void> {
+    if (providerId) {
+      const provider = this.get(providerId);
+      if (provider) {
+        provider.updatedAt = result.testedAt;
+
+        // Keep only the summary on the model; the full payload lives in history.
+        const summary = summarizeResult(result);
+        const existing = this.models.find(
+          (entry) => entry.providerId === providerId && entry.name === model,
+        );
+        if (existing) {
+          existing.lastTest = summary;
+          existing.updatedAt = result.testedAt;
+        } else {
+          this.models.push({
+            id: randomUUID(),
+            providerId,
+            name: model,
+            createdAt: result.testedAt,
+            updatedAt: result.testedAt,
+            lastTest: summary,
+          });
+        }
+      }
+    }
+
+    this.history.unshift({
+      id: randomUUID(),
+      type: requestType,
+      providerId,
+      providerName,
+      model,
+      result,
+      ...(request ? { request } : {}),
+    });
+    this.trimHistory();
+
+    await this.persist();
+  }
+
+  /** Records one capability-probe request without touching the model's test status. */
+  async recordProbe(
+    providerId: string | null,
+    providerName: string,
+    model: string,
+    result: TestResult,
+    request?: RequestDetail,
+  ): Promise<void> {
+    this.history.unshift({
+      id: randomUUID(),
+      type: 'probe',
+      providerId,
+      providerName,
+      model,
+      result,
+      ...(request ? { request } : {}),
+    });
+    this.trimHistory();
+
+    await this.persist();
+  }
+
+  /** Records a model-list request (connectivity check / auto discovery). */
+  async recordModelList(
+    providerId: string | null,
+    providerName: string,
+    result: HistoryResult,
+    request?: RequestDetail,
+  ): Promise<void> {
+    this.history.unshift({
+      id: randomUUID(),
+      type: 'model-list',
+      providerId,
+      providerName,
+      result,
+      ...(request ? { request } : {}),
+    });
+    this.trimHistory();
+
+    await this.persist();
+  }
+
+  private trimHistory(): void {
+    if (this.history.length > HISTORY_LIMIT) {
+      this.history.length = HISTORY_LIMIT;
+    }
+  }
+
+  private async persist(): Promise<void> {
+    const payload: StoreFile = {
+      version: 2,
+      providers: this.providers,
+      models: this.models,
+      history: this.history,
+    };
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    await rename(tmp, this.file);
+  }
+}
