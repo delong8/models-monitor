@@ -1,26 +1,36 @@
 {
   "name": "models-monitor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Configure LLM providers and test their connectivity from a web UI",
+  "description": "Desktop workbench for LLM providers, model diagnostics, and MCP servers",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web -c blue,green \"pnpm dev:api\" \"pnpm dev:web\"",
-    "dev:api": "tsx watch src/server.ts",
+    "dev": "concurrently -k -n api,web,app -c blue,green,magenta \"pnpm dev:api\" \"pnpm dev:web\" \"pnpm dev:electron\"",
+    "dev:browser": "concurrently -k -n api,web -c blue,green \"pnpm dev:api\" \"pnpm dev:web\"",
+    "dev:api": "tsx watch src/server/server.ts",
     "dev:web": "vite",
-    "build": "tsc -p tsconfig.json && vite build",
-    "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
-    "mock": "node scripts/mock-provider.mjs"
+    "dev:electron": "pnpm build:node && wait-on tcp:127.0.0.1:5173 tcp:127.0.0.1:8787 && cross-env ELECTRON_DEV_URL=http://127.0.0.1:5173 electron .",
+    "build": "pnpm clean && pnpm build:node && pnpm build:web",
+    "build:node": "tsc -p tsconfig.json",
+    "build:web": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/renderer/tsconfig.json",
+    "start": "electron .",
+    "start:server": "node dist/server/server.js",
+    "pack": "pnpm build && electron-builder --dir",
+    "dist:mac": "pnpm build && electron-builder --mac && pnpm clean:release",
+    "dist:win": "pnpm build && electron-builder --win zip --x64 && pnpm clean:release",
+    "dist": "pnpm dist:mac && pnpm dist:win",
+    "mock": "node scripts/mock-provider.mjs",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "dist:win:installer": "pnpm build && electron-builder --win nsis --x64 && pnpm clean:release",
+    "clean:release": "node scripts/clean-release.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
-    "fastify": "^5.12.8",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "fastify": "^5.12.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
@@ -28,8 +38,17 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
+    "cross-env": "^10.1.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
-    "vite": "^8.4.0"
-  }
+    "vite": "^8.4.0",
+    "wait-on": "^9.5.1"
+  },
+  "author": "HopeYouRich",
+  "license": "UNLICENSED",
+  "main": "dist/main/index.js"
 }

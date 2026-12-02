@@ -1,0 +1,49 @@
+appId: com.hopeyourich.modelsmonitor
+productName: Models Monitor
+copyright: Copyright © 2026 HopeYouRich
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/main/**/*
+  - dist/server/**/*
+  - package.json
+  - "!**/*.map"
+
+extraResources:
+  - from: dist/renderer
+    to: renderer
+
+asar: true
+compression: normal
+npmRebuild: false
+artifactName: models-monitor-${version}-${os}-${arch}.${ext}
+
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+
+dmg:
+  title: Models Monitor ${version}
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Models Monitor
