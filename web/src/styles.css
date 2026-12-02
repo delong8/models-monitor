@@ -1081,6 +1081,22 @@ body.modal-open {
   gap: 16px;
 }
 
+.modal-card.narrow {
+  width: min(460px, 100%);
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-foot .btn {
+  min-width: 76px;
+}
+
 .info-warning {
   padding: 9px 11px;
   border: 1px solid rgba(255, 200, 87, 0.35);

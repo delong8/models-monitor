@@ -38,6 +38,7 @@ interface ModelsPanelProps {
   onIdentifyModel: (model?: string) => void;
   onRefresh: () => void;
   onTestAllModels: () => void;
+  onAddModel: () => void;
   testingAllModels: { current: number; total: number } | null;
   deepProbing: boolean;
   onDeepIdentifyModel: (model?: string) => void;
@@ -132,6 +133,16 @@ export function ModelsPanel(props: ModelsPanelProps) {
           {props.testingAllModels
             ? `测试中 ${props.testingAllModels.current}/${props.testingAllModels.total}`
             : '全部测试'}
+        </button>
+        <button
+          id="btn-add-model"
+          className="btn btn-sm"
+          type="button"
+          hidden={!provider}
+          disabled={Boolean(props.testingAllModels) || props.deepProbing}
+          onClick={props.onAddModel}
+        >
+          添加模型
         </button>
       </div>
       <p id="models-provider" className="panel-sub">

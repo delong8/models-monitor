@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from './api';
+import { AddModelModal } from './components/AddModelModal';
 import { ConfigDrawer } from './components/ConfigDrawer';
 import { DeepInfoModal } from './components/DeepInfoModal';
 import { DetailDrawer } from './components/DetailDrawer';
@@ -8,6 +9,7 @@ import { ModelInfoModal } from './components/ModelInfoModal';
 import { ModelsPanel } from './components/ModelsPanel';
 import { Sidebar } from './components/Sidebar';
 import type {
+  AddModelResponse,
   DeepInfoResponse,
   DeepProbeResult,
   HistoryResponse,
@@ -60,6 +62,7 @@ export function App() {
   const [historyAnimateKey, setHistoryAnimateKey] = useState(0);
 
   const [configOpen, setConfigOpen] = useState(false);
+  const [addModelOpen, setAddModelOpen] = useState(false);
   const [configProviderId, setConfigProviderId] = useState<string | null>(null);
   const [detailRecord, setDetailRecord] = useState<TestRecord | null>(null);
   const [detailMode, setDetailMode] = useState<'structured' | 'raw'>('structured');
@@ -207,6 +210,7 @@ export function App() {
 
   // Selection changes: reset per-provider view, check provider, load history.
   useEffect(() => {
+    setAddModelOpen(false);
     if (!selectedId) {
       setCheck(null);
       setDiscovered([]);
@@ -233,13 +237,19 @@ export function App() {
   };
 
   useEffect(() => {
-    const hasOverlay = Boolean(configOpen || detailRecord || modelInfo || deepInfo);
+    const hasOverlay = Boolean(
+      configOpen || detailRecord || modelInfo || deepInfo || addModelOpen,
+    );
     document.body.classList.toggle('modal-open', hasOverlay);
-  }, [configOpen, detailRecord, modelInfo, deepInfo]);
+  }, [configOpen, detailRecord, modelInfo, deepInfo, addModelOpen]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (addModelOpen) {
+        setAddModelOpen(false);
+        return;
+      }
       if (deepInfo) {
         deepRunRef.current += 1;
         setDeepInfo(null);
@@ -257,7 +267,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modelInfo, configOpen, detailRecord, deepInfo]);
+  }, [modelInfo, configOpen, detailRecord, deepInfo, addModelOpen]);
 
   const selectProvider = (id: string) => setSelectedId(id);
 
@@ -286,6 +296,19 @@ export function App() {
     } else {
       setSelectedId(saved.id);
     }
+  };
+
+  const handleModelAdded = (data: AddModelResponse) => {
+    setProviders((prev) =>
+      prev.map((provider) => (provider.id === data.provider.id ? data.provider : provider)),
+    );
+    setAddModelOpen(false);
+    setModelInput(data.model.name);
+    setResult(null);
+    notify(
+      data.created ? `已添加模型「${data.model.name}」` : `模型「${data.model.name}」已在列表中`,
+      data.created ? 'ok' : 'warn',
+    );
   };
 
   const deleteProvider = async (id: string) => {
@@ -782,6 +805,10 @@ export function App() {
           onIdentifyModel={(model) => void identifyModel(model)}
           testingAllModels={testingAllModels}
           onTestAllModels={() => void testAllModels()}
+          onAddModel={() => {
+            if (!selectedProvider) return notify('请先选择 Provider', 'warn');
+            setAddModelOpen(true);
+          }}
           deepProbing={deepInfo?.probing ?? false}
           onDeepIdentifyModel={(model) => void deepIdentifyModel(model)}
           onRefresh={() => {
@@ -825,6 +852,14 @@ export function App() {
           onModeChange={setDetailMode}
           onClose={() => setDetailRecord(null)}
           notify={notify}
+        />
+      ) : null}
+
+      {addModelOpen && selectedProvider ? (
+        <AddModelModal
+          provider={selectedProvider}
+          onClose={() => setAddModelOpen(false)}
+          onAdded={handleModelAdded}
         />
       ) : null}
 

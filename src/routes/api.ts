@@ -338,6 +338,38 @@ export async function registerApiRoutes(
     return { ok: true };
   });
 
+  app.post<{ Params: { id: string }; Body: { name?: unknown } }>(
+    '/api/providers/:id/models',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name'],
+          additionalProperties: false,
+          properties: { name: { type: 'string' } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const provider = store.get(request.params.id);
+      if (!provider) throw new HttpError(404, 'Provider 不存在');
+
+      const name = requireText(request.body.name, 'name', 200);
+      const result = await store.addModel(provider.id, name);
+      if (!result) throw new HttpError(404, 'Provider 不存在');
+
+      const updated = store.get(provider.id);
+      if (!updated) throw new HttpError(404, 'Provider 不存在');
+
+      reply.code(result.created ? 201 : 200);
+      return {
+        model: result.model,
+        provider: toPublic(updated),
+        created: result.created,
+      };
+    },
+  );
+
   app.delete<{ Params: { id: string } }>('/api/models/:id', async (request) => {
     const removed = await store.removeModel(request.params.id);
     if (!removed) throw new HttpError(404, '模型记录不存在');

@@ -187,6 +187,32 @@ export class ProviderStore {
     return provider;
   }
 
+  /** Adds a model manually; returns the existing record when the name exists. */
+  async addModel(
+    providerId: string,
+    name: string,
+  ): Promise<{ model: ModelConfig; created: boolean } | undefined> {
+    const provider = this.get(providerId);
+    if (!provider) return undefined;
+
+    const existing = this.models.find(
+      (entry) => entry.providerId === providerId && entry.name === name,
+    );
+    if (existing) return { model: existing, created: false };
+
+    const now = new Date().toISOString();
+    const model: ModelConfig = {
+      id: randomUUID(),
+      providerId,
+      name,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.models.push(model);
+    await this.persist();
+    return { model, created: true };
+  }
+
   async removeModel(id: string): Promise<boolean> {
     const index = this.models.findIndex((model) => model.id === id);
     if (index === -1) return false;

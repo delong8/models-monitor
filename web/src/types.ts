@@ -188,6 +188,12 @@ export interface ImportResult {
   models: number;
 }
 
+export interface AddModelResponse {
+  model: ModelConfig;
+  provider: PublicProvider;
+  created: boolean;
+}
+
 export type ProbeId = 'baseline' | 'json' | 'tools' | 'image' | 'stream' | 'reasoning';
 
 export interface DeepProbeResult {
