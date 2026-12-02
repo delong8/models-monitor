@@ -5,6 +5,10 @@ import { ConfigDrawer } from './components/ConfigDrawer';
 import { DeepInfoModal } from './components/DeepInfoModal';
 import { DetailDrawer } from './components/DetailDrawer';
 import { HistoryPanel } from './components/HistoryPanel';
+import { McpCallDrawer } from './components/McpCallDrawer';
+import { McpDrawer } from './components/McpDrawer';
+import { McpHistoryPanel } from './components/McpHistoryPanel';
+import { McpPanel } from './components/McpPanel';
 import { ModelInfoModal } from './components/ModelInfoModal';
 import { ModelsPanel } from './components/ModelsPanel';
 import { Sidebar } from './components/Sidebar';
@@ -14,6 +18,11 @@ import type {
   DeepProbeResult,
   HistoryResponse,
   ImportResult,
+  McpCallRecord,
+  McpHistoryResponse,
+  McpServerConfig,
+  McpServersResponse,
+  McpTestResponse,
   ModelInfo,
   ModelInfoResponse,
   ModelProfile,
@@ -34,6 +43,26 @@ type ToastState = { message: string; type: ToastKind };
 export function App() {
   const [providers, setProviders] = useState<PublicProvider[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<'providers' | 'mcp'>('providers');
+
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [mcpSelectedId, setMcpSelectedId] = useState<string | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(true);
+  const [mcpError, setMcpError] = useState('');
+  const [mcpDrawerOpen, setMcpDrawerOpen] = useState(false);
+  const [mcpEditing, setMcpEditing] = useState<McpServerConfig | null>(null);
+
+  const [mcpHistory, setMcpHistory] = useState<McpCallRecord[]>([]);
+  const [mcpHistoryTotal, setMcpHistoryTotal] = useState(0);
+  const [mcpHistoryPage, setMcpHistoryPage] = useState(1);
+  const [mcpHistoryAnimateKey, setMcpHistoryAnimateKey] = useState(0);
+  const [mcpHistoryLoading, setMcpHistoryLoading] = useState(false);
+  const [mcpDetailRecord, setMcpDetailRecord] = useState<McpCallRecord | null>(null);
+  const [mcpMethod, setMcpMethod] = useState('tools/list');
+  const [mcpParamsText, setMcpParamsText] = useState('{}');
+  const [mcpTimeoutMs, setMcpTimeoutMs] = useState(60000);
+  const [mcpTesting, setMcpTesting] = useState(false);
+  const [mcpTestRecord, setMcpTestRecord] = useState<McpCallRecord | null>(null);
 
   const [discovered, setDiscovered] = useState<string[]>([]);
   const [modelTypes, setModelTypes] = useState<Record<string, ModelTypeSummary>>({});
@@ -85,6 +114,10 @@ export function App() {
     () => providers.find((provider) => provider.id === configProviderId) ?? null,
     [providers, configProviderId],
   );
+  const selectedMcp = useMemo(
+    () => mcpServers.find((server) => server.id === mcpSelectedId) ?? null,
+    [mcpServers, mcpSelectedId],
+  );
 
   const mergedModels = useMemo(() => {
     const saved = new Map((selectedProvider?.models ?? []).map((model) => [model.name, model]));
@@ -106,6 +139,11 @@ export function App() {
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  const mcpSelectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    mcpSelectedRef.current = mcpSelectedId;
+  }, [mcpSelectedId]);
 
   const historySeq = useRef(0);
   const fetchHistory = useCallback(
@@ -190,6 +228,85 @@ export function App() {
     [fetchHistory],
   );
 
+  const fetchMcpServers = useCallback(async () => {
+    setMcpLoading(true);
+    setMcpError('');
+    try {
+      const data = await api<McpServersResponse>('/api/mcp-servers');
+      setMcpServers(data.servers ?? []);
+    } catch (err) {
+      setMcpError(errorMessage(err));
+    } finally {
+      setMcpLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchMcpServers();
+  }, [fetchMcpServers]);
+
+  const mcpHistorySeq = useRef(0);
+  const fetchMcpHistory = useCallback(
+    async (serverId: string | null, page = 1, animate = false) => {
+      if (!serverId) {
+        mcpHistorySeq.current += 1;
+        setMcpHistory([]);
+        setMcpHistoryTotal(0);
+        setMcpHistoryPage(1);
+        setMcpHistoryLoading(false);
+        return;
+      }
+
+      const seq = ++mcpHistorySeq.current;
+      setMcpHistoryLoading(true);
+      try {
+        const data = await api<McpHistoryResponse>(
+          `/api/mcp-servers/${encodeURIComponent(serverId)}/history?limit=${HISTORY_PAGE_SIZE}&offset=${(page - 1) * HISTORY_PAGE_SIZE}`,
+        );
+        if (seq !== mcpHistorySeq.current) return;
+
+        const total = data.total ?? 0;
+        const totalPages = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
+        if (page > totalPages) {
+          await fetchMcpHistory(serverId, totalPages, animate);
+          return;
+        }
+
+        setMcpHistory(data.history ?? []);
+        setMcpHistoryTotal(total);
+        setMcpHistoryPage(page);
+        if (animate) setMcpHistoryAnimateKey((key) => key + 1);
+      } catch (err) {
+        if (seq === mcpHistorySeq.current) {
+          notify(`加载 MCP 调用记录失败：${errorMessage(err)}`, 'error');
+        }
+      } finally {
+        if (seq === mcpHistorySeq.current) setMcpHistoryLoading(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    setMcpTestRecord(null);
+    setMcpMethod('tools/list');
+    setMcpParamsText('{}');
+    setMcpHistory([]);
+    setMcpHistoryTotal(0);
+    setMcpHistoryPage(1);
+    if (!mcpSelectedId) {
+      void fetchMcpHistory(null);
+      return;
+    }
+    void fetchMcpHistory(mcpSelectedId, 1, false);
+  }, [mcpSelectedId, fetchMcpHistory]);
+
+  useEffect(() => {
+    if (sidebarTab === 'mcp' && !mcpSelectedId && mcpServers.length > 0) {
+      setMcpSelectedId(mcpServers[0].id);
+    }
+  }, [sidebarTab, mcpSelectedId, mcpServers]);
+
   // Initial providers load.
   useEffect(() => {
     let alive = true;
@@ -238,14 +355,36 @@ export function App() {
 
   useEffect(() => {
     const hasOverlay = Boolean(
-      configOpen || detailRecord || modelInfo || deepInfo || addModelOpen,
+      configOpen ||
+        detailRecord ||
+        modelInfo ||
+        deepInfo ||
+        addModelOpen ||
+        mcpDrawerOpen ||
+        mcpDetailRecord,
     );
     document.body.classList.toggle('modal-open', hasOverlay);
-  }, [configOpen, detailRecord, modelInfo, deepInfo, addModelOpen]);
+  }, [
+    configOpen,
+    detailRecord,
+    modelInfo,
+    deepInfo,
+    addModelOpen,
+    mcpDrawerOpen,
+    mcpDetailRecord,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (mcpDetailRecord) {
+        setMcpDetailRecord(null);
+        return;
+      }
+      if (mcpDrawerOpen) {
+        setMcpDrawerOpen(false);
+        return;
+      }
       if (addModelOpen) {
         setAddModelOpen(false);
         return;
@@ -267,7 +406,15 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modelInfo, configOpen, detailRecord, deepInfo, addModelOpen]);
+  }, [
+    modelInfo,
+    configOpen,
+    detailRecord,
+    deepInfo,
+    addModelOpen,
+    mcpDrawerOpen,
+    mcpDetailRecord,
+  ]);
 
   const selectProvider = (id: string) => setSelectedId(id);
 
@@ -309,6 +456,135 @@ export function App() {
       data.created ? `已添加模型「${data.model.name}」` : `模型「${data.model.name}」已在列表中`,
       data.created ? 'ok' : 'warn',
     );
+  };
+
+  const openMcpDrawer = (server: McpServerConfig | null) => {
+    if (server) {
+      setMcpSelectedId(server.id);
+      setSidebarTab('mcp');
+    }
+    setMcpEditing(server);
+    setMcpDrawerOpen(true);
+  };
+
+  const handleMcpSaved = (saved: McpServerConfig) => {
+    setMcpServers((prev) =>
+      prev.some((server) => server.id === saved.id)
+        ? prev.map((server) => (server.id === saved.id ? saved : server))
+        : [saved, ...prev],
+    );
+    setMcpDrawerOpen(false);
+    setMcpEditing(null);
+    setMcpError('');
+    setSidebarTab('mcp');
+    if (mcpSelectedId === saved.id) setMcpTestRecord(null);
+    setMcpSelectedId(saved.id);
+    notify('MCP 配置已保存', 'ok');
+  };
+
+  const deleteMcpServer = async (id: string): Promise<boolean> => {
+    const server = mcpServers.find((entry) => entry.id === id);
+    if (!server) return false;
+    if (!window.confirm(`确定删除 MCP 服务「${server.name}」？`)) return false;
+
+    try {
+      await api(`/api/mcp-servers/${id}`, { method: 'DELETE' });
+      setMcpServers((prev) => prev.filter((entry) => entry.id !== id));
+      setMcpError('');
+      if (mcpEditing?.id === id) {
+        setMcpDrawerOpen(false);
+        setMcpEditing(null);
+      }
+      if (mcpSelectedId === id) {
+        setMcpSelectedId(null);
+        setMcpTestRecord(null);
+        setMcpDetailRecord(null);
+        setMcpHistory([]);
+        setMcpHistoryTotal(0);
+        setMcpHistoryPage(1);
+      }
+      notify('已删除 MCP 配置', 'ok');
+      return true;
+    } catch (err) {
+      notify(errorMessage(err), 'error');
+      return false;
+    }
+  };
+
+  const testMcp = async () => {
+    if (!selectedMcp) return notify('请先选择 MCP 服务', 'warn');
+    if (mcpTesting) return notify('正在调用 MCP，请稍候', 'warn');
+
+    const method = mcpMethod.trim();
+    if (!method) return notify('请填写 MCP 方法', 'warn');
+
+    let params: unknown;
+    const paramsText = mcpParamsText.trim();
+    if (paramsText) {
+      try {
+        params = JSON.parse(paramsText);
+      } catch {
+        return notify('参数不是合法 JSON', 'error');
+      }
+    }
+
+    const server = selectedMcp;
+    const timeout = Math.min(Math.max(Math.round(mcpTimeoutMs) || 60000, 1000), 120000);
+    setMcpTesting(true);
+
+    try {
+      const data = await api<McpTestResponse>(
+        `/api/mcp-servers/${encodeURIComponent(server.id)}/test`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            method,
+            ...(params !== undefined ? { params } : {}),
+            timeoutMs: timeout,
+          }),
+        },
+      );
+
+      if (mcpSelectedRef.current === server.id) {
+        setMcpTestRecord(data.record);
+        await fetchMcpHistory(server.id, 1, true);
+      }
+      notify(
+        data.record.ok ? 'MCP 调用成功' : `MCP 调用失败：${data.record.error ?? '未知错误'}`,
+        data.record.ok ? 'ok' : 'error',
+      );
+    } catch (err) {
+      notify(`MCP 调用失败：${errorMessage(err)}`, 'error');
+    } finally {
+      setMcpTesting(false);
+    }
+  };
+
+  const clearMcpHistory = async () => {
+    if (!selectedMcp || mcpHistoryTotal === 0) return;
+    if (
+      !window.confirm(
+        `清空「${selectedMcp.name}」的 ${mcpHistoryTotal} 条调用记录？此操作不可撤销。`,
+      )
+    ) {
+      return;
+    }
+
+    const server = selectedMcp;
+    try {
+      const data = await api<{ removed: number }>(
+        `/api/mcp-servers/${encodeURIComponent(server.id)}/history`,
+        { method: 'DELETE' },
+      );
+      if (mcpSelectedRef.current === server.id) {
+        setMcpHistory([]);
+        setMcpHistoryTotal(0);
+        setMcpHistoryPage(1);
+      }
+      notify(`已清除 ${Number(data.removed) || 0} 条 MCP 调用记录`, 'ok');
+    } catch (err) {
+      notify(errorMessage(err), 'error');
+    }
   };
 
   const deleteProvider = async (id: string) => {
@@ -762,6 +1038,8 @@ export function App() {
     <div className="app">
       <main className="layout">
         <Sidebar
+          tab={sidebarTab}
+          onTabChange={setSidebarTab}
           providers={providers}
           selectedId={selectedId}
           checkingId={checkingId}
@@ -774,63 +1052,112 @@ export function App() {
           onExport={() => void exportConfig()}
           onImport={(file) => void importConfig(file)}
           onTestAll={() => void testAllProviders()}
+          mcpServers={mcpServers}
+          selectedMcpId={mcpSelectedId}
+          onSelectMcp={(id) => {
+            setMcpSelectedId(id);
+            setSidebarTab('mcp');
+          }}
+          mcpLoading={mcpLoading}
+          mcpError={mcpError}
+          onRetryMcp={() => void fetchMcpServers()}
+          onNewMcp={() => openMcpDrawer(null)}
+          onEditMcp={openMcpDrawer}
+          onDeleteMcp={(id) => void deleteMcpServer(id)}
         />
 
-        <ModelsPanel
-          provider={selectedProvider}
-          names={mergedModels.names}
-          savedModels={mergedModels.saved}
-          modelTypes={modelTypes}
-          modelProfiles={modelProfiles}
-          expandedModels={expandedModels}
-          onToggleExpand={toggleModelExpanded}
-          checking={checking}
-          check={check}
-          modelInput={modelInput}
-          result={result}
-          testing={testing}
-          identifying={identifying}
-          prompt={prompt}
-          timeoutMs={timeoutMs}
-          onModelInput={(value) => {
-            setModelInput(value);
-            setResult(null);
-          }}
-          onSelectModel={(name) => {
-            setModelInput(name);
-            const model = mergedModels.saved.get(name);
-            setResult(model?.lastTest ?? null);
-          }}
-          onTestModel={(model) => void testModel(model)}
-          onIdentifyModel={(model) => void identifyModel(model)}
-          testingAllModels={testingAllModels}
-          onTestAllModels={() => void testAllModels()}
-          onAddModel={() => {
-            if (!selectedProvider) return notify('请先选择 Provider', 'warn');
-            setAddModelOpen(true);
-          }}
-          deepProbing={deepInfo?.probing ?? false}
-          onDeepIdentifyModel={(model) => void deepIdentifyModel(model)}
-          onRefresh={() => {
-            if (selectedId) void runCheck(selectedId);
-          }}
-          onRemoveModel={(id) => void removeModel(id)}
-          onPromptChange={setPrompt}
-          onTimeoutChange={setTimeoutMs}
-        />
+        {sidebarTab === 'mcp' ? (
+          <McpPanel
+            key={selectedMcp?.id ?? 'empty-mcp'}
+            server={selectedMcp}
+            method={mcpMethod}
+            paramsText={mcpParamsText}
+            timeoutMs={mcpTimeoutMs}
+            testing={mcpTesting}
+            result={mcpTestRecord}
+            onMethodChange={setMcpMethod}
+            onParamsChange={setMcpParamsText}
+            onTimeoutChange={setMcpTimeoutMs}
+            onTest={() => void testMcp()}
+            onEdit={() => {
+              if (selectedMcp) openMcpDrawer(selectedMcp);
+            }}
+            onNew={() => openMcpDrawer(null)}
+          />
+        ) : (
+          <ModelsPanel
+            provider={selectedProvider}
+            names={mergedModels.names}
+            savedModels={mergedModels.saved}
+            modelTypes={modelTypes}
+            modelProfiles={modelProfiles}
+            expandedModels={expandedModels}
+            onToggleExpand={toggleModelExpanded}
+            checking={checking}
+            check={check}
+            modelInput={modelInput}
+            result={result}
+            testing={testing}
+            identifying={identifying}
+            prompt={prompt}
+            timeoutMs={timeoutMs}
+            onModelInput={(value) => {
+              setModelInput(value);
+              setResult(null);
+            }}
+            onSelectModel={(name) => {
+              setModelInput(name);
+              const model = mergedModels.saved.get(name);
+              setResult(model?.lastTest ?? null);
+            }}
+            onTestModel={(model) => void testModel(model)}
+            onIdentifyModel={(model) => void identifyModel(model)}
+            testingAllModels={testingAllModels}
+            onTestAllModels={() => void testAllModels()}
+            onAddModel={() => {
+              if (!selectedProvider) return notify('请先选择 Provider', 'warn');
+              setAddModelOpen(true);
+            }}
+            deepProbing={deepInfo?.probing ?? false}
+            onDeepIdentifyModel={(model) => void deepIdentifyModel(model)}
+            onRefresh={() => {
+              if (selectedId) void runCheck(selectedId);
+            }}
+            onRemoveModel={(id) => void removeModel(id)}
+            onPromptChange={setPrompt}
+            onTimeoutChange={setTimeoutMs}
+          />
+        )}
 
-        <HistoryPanel
-          recordList={history}
-          total={historyTotal}
-          page={historyPage}
-          provider={selectedProvider}
-          animateKey={historyAnimateKey}
-          onPage={(page) => {
-            if (selectedProvider) void fetchHistory(selectedProvider.id, page, false);
-          }}
-          onClear={() => void clearHistory()}
-          onOpen={(record) => setDetailRecord(record)}
-        />
+        {sidebarTab === 'mcp' ? (
+          <McpHistoryPanel
+            key={selectedMcp?.id ?? 'empty-mcp-history'}
+            server={selectedMcp}
+            records={mcpHistory}
+            total={mcpHistoryTotal}
+            page={mcpHistoryPage}
+            loading={mcpHistoryLoading}
+            animateKey={mcpHistoryAnimateKey}
+            onPage={(page) => {
+              if (selectedMcp) void fetchMcpHistory(selectedMcp.id, page, false);
+            }}
+            onClear={() => void clearMcpHistory()}
+            onOpen={(record) => setMcpDetailRecord(record)}
+          />
+        ) : (
+          <HistoryPanel
+            recordList={history}
+            total={historyTotal}
+            page={historyPage}
+            provider={selectedProvider}
+            animateKey={historyAnimateKey}
+            onPage={(page) => {
+              if (selectedProvider) void fetchHistory(selectedProvider.id, page, false);
+            }}
+            onClear={() => void clearHistory()}
+            onOpen={(record) => setDetailRecord(record)}
+          />
+        )}
       </main>
 
       {configOpen ? (
@@ -840,6 +1167,26 @@ export function App() {
           onClose={() => setConfigOpen(false)}
           onSaved={handleSaved}
           onDelete={(id) => void deleteProvider(id)}
+          notify={notify}
+        />
+      ) : null}
+
+      {mcpDrawerOpen ? (
+        <McpDrawer
+          key={mcpEditing?.id ?? 'new-mcp'}
+          server={mcpEditing}
+          onClose={() => setMcpDrawerOpen(false)}
+          onSaved={handleMcpSaved}
+          onDelete={(id) => void deleteMcpServer(id)}
+          notify={notify}
+        />
+      ) : null}
+
+      {mcpDetailRecord ? (
+        <McpCallDrawer
+          key={mcpDetailRecord.id}
+          record={mcpDetailRecord}
+          onClose={() => setMcpDetailRecord(null)}
           notify={notify}
         />
       ) : null}

@@ -43,6 +43,83 @@ export interface ModelConfig {
   lastTest?: TestResult;
 }
 
+export type McpTransport = 'stdio' | 'sse' | 'http';
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface McpServerInput {
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+}
+
+export interface McpServersResponse {
+  servers: McpServerConfig[];
+}
+
+export interface McpHandshake {
+  ok: boolean;
+  protocolVersion?: string;
+  sessionId?: string;
+  serverInfo?: unknown;
+  error?: string;
+}
+
+export interface McpCallRequestDetail {
+  transport: McpTransport;
+  httpMethod?: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+  headers?: Record<string, string>;
+  body?: unknown;
+  rawBody?: string;
+}
+
+export interface McpCallRecord {
+  id: string;
+  mcpServerId: string;
+  mcpServerName: string;
+  ok: boolean;
+  testedAt: string;
+  latencyMs: number;
+  method: string;
+  status?: number;
+  result?: unknown;
+  error?: string;
+  request: McpCallRequestDetail;
+  responseHeaders?: Record<string, string>;
+  responseBody?: string;
+  responseTruncated?: boolean;
+  handshake?: McpHandshake;
+}
+
+export interface McpTestResponse {
+  record: McpCallRecord;
+}
+
+export interface McpHistoryResponse {
+  history: McpCallRecord[];
+  total: number;
+}
+
 export interface PublicProvider {
   id: string;
   name: string;
