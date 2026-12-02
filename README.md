@@ -1,6 +1,6 @@
 # Models Monitor
 
-配置大模型 Provider，并在浏览器里一键验证连通性。后端 **Fastify 5 + TypeScript**，前端 **React 19 + Vite**，生产构建由 Fastify 直接托管。
+配置大模型 Provider 与 MCP 服务，并在浏览器里一键验证模型连通性。后端 **Fastify 5 + TypeScript**，前端 **React 19 + Vite**，生产构建由 Fastify 直接托管。
 
 ![界面预览](./docs/preview.png)
 
@@ -10,6 +10,7 @@
 - 支持两种协议：
   - **OpenAI 兼容** — 对话 `POST {baseUrl}/chat/completions`，模型列表 `GET {baseUrl}/models`
   - **Anthropic** — 对话 `POST {baseUrl}/messages`，模型列表 `GET {baseUrl}/models`（带 `anthropic-version`）
+- **左侧 Providers / MCP 标签页**：Providers 管理大模型连接，MCP 管理 MCP Server 配置
 - **Provider 连通性检测**：不需要模型，直接调用模型列表接口，显示状态、延迟与模型数量
 - **模型全部测试**：按当前 Provider 的模型列表逐个测试（自动选择对话 / 向量 / 重排接口），测试过程中的每条请求都会实时出现在「请求记录」中，并汇总成功与失败数量
 - 选中 Provider 后自动拉取支持的模型列表；模型以多列表格展示（模型、类型、状态、延迟、上次测试、操作），每行可展开查看能力、Token 限制、思考级别与最近测试详情，点击选中或手动输入模型 ID 后执行可用性测试（按模型类型自动选择接口）
@@ -20,7 +21,8 @@
 - **深度识别**：在模型表格行内发送少量极小探测请求，实测文本 / 图片输入、JSON 模式、工具调用、流式输出、推理参数等能力
 - 配置导出 / 导入：把 Provider 及其模型保存为本地 JSON 文件，或从文件恢复（去重合并）
 - API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
-- **三栏首页**：左侧 Provider 列表、中间当前 Provider 的模型列表、右侧该 Provider 的请求记录
+- **三栏首页**：左侧 Provider / MCP 标签页；Providers 模式下中间是模型列表、右侧是请求记录，MCP 模式下中间是当前 MCP 的信息与调用测试、右侧是调用记录
+- **MCP 服务配置与调用**：支持 stdio（本地进程）与 HTTP（Streamable HTTP 远程）实际调用，可输入 JSON-RPC 方法与参数进行测试；SSE 目前仅保存配置。每次调用都会记录请求、响应与 initialize 握手
 - 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部
 - **Provider 配置抽屉**：通过左侧 Provider 行内的编辑图标、双击 Provider 或「新建 Provider」打开右侧抽屉，完成创建、编辑、删除与连通性检测；选中 Provider 只更新中间与右侧内容，不遮挡主界面
 - 响应式界面，桌面三栏、窄屏自动堆叠；支持深色系统主题
@@ -151,6 +153,48 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 
 ![模型表格](./docs/model-table.png)
 
+## MCP 服务配置
+
+左侧栏顶部的「Providers / MCP」是标签页：
+
+- **Providers**：原有的 Provider 列表及新建 / 编辑 / 删除、导出 / 导入、检测全部
+- **MCP**：MCP 服务配置列表，底部的「＋ 新建 MCP 服务」打开右侧配置抽屉
+
+MCP 配置按传输方式填写不同字段：
+
+| 传输方式 | 字段 |
+| --- | --- |
+| `stdio` · 本地进程 | 启动命令、参数（每行一个）、环境变量（每行 `KEY=VALUE`） |
+| `SSE` · 远程事件流 | 服务 URL、HTTP 请求头（每行 `KEY=VALUE`） |
+| `HTTP` · 远程调用 | HTTP 服务 URL、HTTP 请求头（每行 `KEY=VALUE`） |
+
+传输方式在新建 / 编辑抽屉中直接以 `stdio`、`SSE`、`HTTP` 三个选项展示，选择 HTTP 即可配置通过 HTTP 请求调用的远程 MCP 服务（Streamable HTTP），并可用请求头传入 `Authorization` 等鉴权信息。
+
+名称必填；stdio 必须填写启动命令，远程方式必须填写合法的 `http(s)` URL。点击 MCP 列表项会选中该服务，行内编辑图标可打开配置抽屉，删除前会二次确认。列表行会显示传输方式、名称、描述与命令 / URL 摘要。
+
+选中 MCP 后：
+
+- **中间**：显示传输方式、启动命令 / 服务 URL、环境变量或请求头名称（值隐藏）、调用方式；下方提供调用测试表单
+- **右侧**：显示当前 MCP 的调用记录，支持 20 条/页分页、清空和点击查看详情
+
+调用测试表单支持：
+
+| 字段 | 说明 |
+| --- | --- |
+| 方法 | 任意 MCP JSON-RPC 方法，常用值：`initialize`、`tools/list`、`tools/call`、`resources/list`、`ping` |
+| 参数 | JSON-RPC `params`，例如 `tools/call` 使用 `{ "name": "tool-name", "arguments": { … } }` |
+| 超时 | 1–120 秒，stdio 首次启动命令时可能需要更长时间 |
+
+发送测试时，服务端会先执行 `initialize` 和 `notifications/initialized` 握手，再调用所选方法：
+
+- **stdio**：启动配置中的本地命令，通过 stdin/stdout 按行传输 JSON-RPC，结束后关闭进程
+- **HTTP**：向服务 URL 发送 `POST` JSON-RPC 请求，支持 JSON 或 SSE 流式响应，并复用 `mcp-session-id` / `mcp-protocol-version`
+- **SSE**：配置可保存，但调用测试暂未支持
+
+每次调用会记录到 `mcpHistory`，包括方法、延迟、HTTP 状态、initialize 协议版本 / 会话、脱敏后的请求头、请求体与原始响应（响应体上限 256KB）。右侧点击记录可查看完整请求 / 响应，HTTP 记录支持复制 cURL。
+
+> stdio 测试会实际执行配置的本地命令，请确认命令安全；HTTP 测试会把请求发送到配置的服务 URL。MCP 配置（含环境变量与请求头）和调用记录只保存在本机 `data/providers.json`，MCP 配置暂不包含在「导出配置」文件中。
+
 ## 模型识别
 
 点「测试模型」旁边的「模型识别」，会用当前 Provider 与模型请求 `GET {baseUrl}/models`，在弹窗中展示：
@@ -204,6 +248,13 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 | `POST` | `/api/model-deep-info` | 深度能力探测（少量实测请求，结果记入请求记录） |
 | `POST` | `/api/providers/:id/models` | 手动添加模型，body：`{ name }`；重复时返回已有记录（`created: false`） |
 | `DELETE` | `/api/models/:id` | 移除某个模型记录 |
+| `GET` | `/api/mcp-servers` | MCP 服务配置列表 |
+| `POST` | `/api/mcp-servers` | 新建 MCP 配置，body：`{ name, transport, description?, command?, args?, env?, url?, headers? }` |
+| `PUT` | `/api/mcp-servers/:id` | 更新 MCP 配置（整体替换） |
+| `DELETE` | `/api/mcp-servers/:id` | 删除 MCP 配置及其调用记录 |
+| `POST` | `/api/mcp-servers/:id/test` | 调用 MCP，body：`{ method, params?, timeoutMs? }`，执行 initialize 握手并记录调用 |
+| `GET` | `/api/mcp-servers/:id/history?limit=20&offset=0` | 分页获取 MCP 调用记录，返回 `{ history, total }` |
+| `DELETE` | `/api/mcp-servers/:id/history` | 清空该 MCP 的调用记录 |
 | `GET` | `/api/config/export` | 导出全部 Provider + 模型（含完整 API Key） |
 | `POST` | `/api/config/import` | 导入配置并合并，body：`{ providers: [...] }` |
 | `GET` | `/api/history?limit=20&offset=0&providerId=…` | 分页请求记录（从新到旧），返回 `{ history, total }`；含完整请求与响应（Key 脱敏、响应体上限 256KB） |
@@ -266,13 +317,15 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 
 ## 数据模型
 
-`providers.json` 中保存三部分数据：
+`providers.json` 中保存五部分数据：
 
 - `providers`：连接配置，不包含模型
 - `models`：`{ providerId, name, lastTest }`，在模型被测试、手动添加或导入时写入
 - `history`：每次上游请求（对话 / 向量 / 重排测试或模型发现）的完整请求 / 响应
+- `mcpServers`：MCP 服务配置（传输方式、命令 / URL、参数、环境变量、请求头）
+- `mcpHistory`：MCP 调用记录（方法、握手、请求、响应；最近 500 条）
 
-文件 `version` 为 2。旧版数据（Provider 内嵌 `model` 字段）在启动时会自动迁移成独立 Model 记录，无需手动处理。
+文件 `version` 为 4。旧版数据（version 1 的 Provider 内嵌 `model` 字段、version 2 没有 `mcpServers`、version 3 没有 `mcpHistory`）在启动或下次写入时会自动迁移，无需手动处理。
 
 ## 目录结构
 
@@ -282,6 +335,7 @@ src/                 # Fastify API
   app.ts             # Fastify 实例、静态资源、错误处理
   store.ts           # JSON 文件存储（临时文件 + rename 原子写入）
   llm/client.ts      # OpenAI / Anthropic 探测请求与错误归一化
+  mcp/client.ts      # MCP stdio / HTTP 调用、initialize 握手与记录
   models/identify.ts # 模型类型 / 能力推断
   routes/api.ts      # REST 路由
   types.ts / util.ts / errors.ts
@@ -302,3 +356,4 @@ dist/public/         # pnpm build 生成的前端静态资源（Fastify 托管�
 - API Key 以明文保存在 `data/providers.json`（该目录已在 `.gitignore` 中），请勿把数据目录提交到版本库；历史记录里的请求头只保存脱敏后的 Key；导出的配置文件同样包含明文 Key，请勿上传或共享。
 - 历史记录会保存响应头与响应原文（可能包含模型输出），这些内容只保存在本地数据文件里。
 - 服务端不会把完整 Key 返回给浏览器，日志也不记录请求体。
+- MCP stdio 测试会在本机执行配置中的命令；HTTP 测试会向配置的 URL 发送请求（含配置的请求头）。调用记录中的请求头会对 `authorization`、`api-key`、`token`、`cookie` 等字段脱敏，但请求体与响应体可能包含敏感数据。
