@@ -1,6 +1,6 @@
 # Models Monitor
 
-配置大模型 Provider 与 MCP 服务，并在浏览器里一键验证模型连通性。后端 **Fastify 5 + TypeScript**，前端 **React 19 + Vite**，生产构建由 Fastify 直接托管。
+配置大模型 Provider 与 MCP 服务，并在本地桌面应用里验证模型连通性。**Electron + TypeScript** 桌面运行时，主进程内嵌 **Fastify 5** 服务，界面使用 **React 19 + Vite**，生产构建由内嵌 Fastify 托管。
 
 ![界面预览](./docs/preview.png)
 
@@ -23,33 +23,70 @@
 - API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
 - **三栏首页**：左侧 Provider / MCP 标签页；Providers 模式下中间是模型列表、右侧是请求记录，MCP 模式下中间是当前 MCP 的信息与调用测试、右侧是调用记录
 - **MCP 服务配置与调用**：支持 stdio（本地进程）与 HTTP（Streamable HTTP 远程）实际调用，可输入 JSON-RPC 方法与参数进行测试；SSE 目前仅保存配置。每次调用都会记录请求、响应与 initialize 握手
+- **全局设置与主题**：左侧栏底部提供全局设置，可选择亮色、黑金暗色或跟随系统；主题即时生效并持久化，跟随系统时会实时响应系统外观变化
 - 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部
 - **Provider 配置抽屉**：通过左侧 Provider 行内的编辑图标、双击 Provider 或「新建 Provider」打开右侧抽屉，完成创建、编辑、删除与连通性检测；选中 Provider 只更新中间与右侧内容，不遮挡主界面
-- 响应式界面，桌面三栏、窄屏自动堆叠；支持深色系统主题
+- 响应式界面，桌面三栏、窄屏自动堆叠；支持亮色、黑金暗色与跟随系统主题
 
 ## 快速开始
 
-要求 Node.js ≥ 20.19，包管理器推荐 pnpm（npm 亦可）。
+要求 Node.js ≥ 22.12（Electron 45 的安装要求），包管理器推荐 pnpm。
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-开发模式会同时启动 API（`127.0.0.1:8787`）与 Vite 前端（`127.0.0.1:5173`），打开 **http://127.0.0.1:5173** ，`/api` 请求由 Vite 代理到后端，前端支持热更新。
+`pnpm dev` 会同时启动：
 
-生产模式：
+- Fastify API：`127.0.0.1:8787`
+- Vite 前端：`127.0.0.1:5173`，`/api` 请求代理到后端
+- Electron 桌面窗口，加载 Vite 开发服务器并支持前端热更新
+
+如果只需要浏览器开发，使用 `pnpm dev:browser`，然后打开 **http://127.0.0.1:5173**。
+
+运行构建产物：
 
 ```bash
-pnpm build      # 编译服务端 + 构建前端到 dist/public
-pnpm start      # 访问 http://127.0.0.1:8787
+pnpm build      # 编译 Electron 主进程 / Fastify 服务 + 构建 React 前端
+pnpm start      # 启动 Electron，使用内嵌 Fastify 与 dist/renderer
+pnpm start:server  # 可选：只启动 Fastify 服务（127.0.0.1:8787）
 ```
+
+## 构建桌面程序
+
+```bash
+pnpm dist:mac          # release/models-monitor-<version>-mac-arm64.dmg
+pnpm dist:win          # release/models-monitor-<version>-win-x64.zip（便携版）
+pnpm dist:win:installer # Windows NSIS 安装包（需要 Windows，或 Apple Silicon + Rosetta 2）
+pnpm pack              # release/*-unpacked，便于本地调试
+```
+
+- macOS 包当前为 Apple Silicon（arm64），未签名；首次打开可能需要在「系统设置 → 隐私与安全性」中允许。
+- Windows 便携版为 x64 zip，解压后运行 `Models Monitor.exe`；安装包同样未签名，SmartScreen 可能提示。
+- 在 Apple Silicon Mac 上交叉编译 NSIS 安装包需要 Rosetta 2（electron-builder 的 `makensis` 为 x86_64）；没有 Rosetta 时使用便携版 zip，或在 Windows 上执行 `pnpm dist:win:installer`。
+- 打包产物位于 `release/`，已加入 `.gitignore`。构建结束后会自动执行 `clean:release`，只保留最终的 `.dmg` / `.exe` / `.zip` 安装包；`mac-arm64`、`win-unpacked`、`.blockmap`、`builder-debug.yml` 等中间文件会立即清理。
+
+## 主题与全局设置
+
+左侧栏最底部的「全局设置」提供主题色切换：
+
+| 选项 | 效果 |
+| --- | --- |
+| 亮色 | 暖白 / 米色的浅色主题 |
+| 暗色 | 黑金暗色主题（默认） |
+| 跟随系统 | 根据操作系统外观自动使用亮色或黑金暗色，并实时响应切换 |
+
+- 主题通过 CSS 变量实现，所有面板、表格、抽屉、弹窗与状态色会同步切换。
+- 选择后立即生效，无需保存；默认使用黑金暗色。
+- Electron 下主题偏好写入用户数据目录的 `settings.json`，下次启动自动恢复；浏览器开发模式使用 `localStorage`。
+- Electron 原生窗口外观（标题栏、系统控件）也会同步切换；`跟随系统` 时会与系统外观保持一致。
 
 ## 没有 API Key？用内置 mock 跑通全流程
 
 ```bash
 pnpm mock       # 终端 A：http://127.0.0.1:4010/v1
-pnpm dev        # 终端 B，浏览器打开 http://127.0.0.1:5173
+pnpm dev        # 终端 B，打开 Electron 窗口（或使用 pnpm dev:browser + 浏览器）
 ```
 
 在界面中新建 Provider，协议选择 **OpenAI 兼容**，Base URL 填 `http://127.0.0.1:4010/v1`，API Key 随便填（mock 会校验是否携带 Key），保存后会自动检测并列出 mock 返回的 5 个模型（对话、推理、向量、重排）；点击任一模型再点「测试模型」即可看到对应类型的结果。把 Base URL 改成 `http://127.0.0.1:4998/v1` 可以观察失败态。
@@ -58,12 +95,23 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 
 ## 环境变量
 
+以下变量用于浏览器开发模式或独立 Fastify 服务（`pnpm dev:browser`、`pnpm dev:api`、`pnpm start:server`）；打包后的 Electron 应用使用随机本地端口和系统用户数据目录。
+
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `8787` | 监听端口 |
-| `HOST` | `127.0.0.1` | 监听地址。仅本机使用时不要改成 `0.0.0.0` |
-| `DATA_DIR` | `./data` | Provider、模型与历史记录存放目录（`providers.json`） |
-| `LOG_LEVEL` | `info` | Pino 日志级别 |
+| `PORT` | `8787` | 独立服务的监听端口 |
+| `HOST` | `127.0.0.1` | 独立服务监听地址。仅本机使用时不要改成 `0.0.0.0` |
+| `DATA_DIR` | `./data` | 独立服务的 Provider / MCP / 历史数据目录 |
+| `LOG_LEVEL` | `info` | 独立服务的 Pino 日志级别 |
+
+### 桌面应用数据目录
+
+- macOS：`~/Library/Application Support/models-monitor/data`
+- Windows：`%APPDATA%\models-monitor\data`
+
+主题偏好保存在同目录的 `settings.json`；浏览器开发模式使用当前页面的 `localStorage`。
+
+桌面应用启动时会先创建内嵌 Fastify 服务，再加载其托管的界面；服务只监听 `127.0.0.1` 的随机端口。
 
 ## 请求细节
 
@@ -83,7 +131,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 - 「导出配置」把全部 Provider（名称、协议、Base URL、API Key）及其模型列表下载为 `models-monitor-config-YYYY-MM-DD.json`（`version: 2`）。文件包含完整 Key，导出前会二次确认，请妥善保管。
 - 「导入配置」选择该 JSON 文件即可恢复：Provider 按「协议 + Base URL + 名称」合并，已有 Provider 只补齐缺失的模型，**不会**删除或覆盖；同时兼容旧版（`version: 1`，Provider 内嵌 `model`）文件。
 
-配置本身仍会自动写入 `DATA_DIR/providers.json`，导出只用于备份或迁移，不包含测试历史。
+配置本身仍会自动写入数据目录下的 `providers.json`（桌面应用为系统用户数据目录），导出只用于备份或迁移，不包含测试历史。
 
 ## 查看请求记录
 
@@ -330,30 +378,41 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 ## 目录结构
 
 ```
-src/                 # Fastify API
-  server.ts          # 启动入口（端口 / 优雅退出）
-  app.ts             # Fastify 实例、静态资源、错误处理
-  store.ts           # JSON 文件存储（临时文件 + rename 原子写入）
-  llm/client.ts      # OpenAI / Anthropic 探测请求与错误归一化
-  mcp/client.ts      # MCP stdio / HTTP 调用、initialize 握手与记录
-  models/identify.ts # 模型类型 / 能力推断
-  routes/api.ts      # REST 路由
-  types.ts / util.ts / errors.ts
-web/                 # React 前端（Vite）
-  index.html
-  src/main.tsx       # 入口
-  src/App.tsx        # 状态与数据加载
-  src/components/    # 侧栏、模型表格、请求记录、抽屉、弹窗
-  src/styles.css     # 界面样式
+src/
+  main/index.ts      # Electron 主进程：窗口、单实例、内嵌服务、安全策略
+  main/preload.cts   # contextBridge：同步并持久化主题偏好
+  server/            # Fastify API（可独立运行）
+    server.ts        # 独立服务入口
+    app.ts           # Fastify 实例、静态资源、CSP、错误处理
+    store.ts         # JSON 文件存储（临时文件 + rename 原子写入）
+    llm/client.ts    # OpenAI / Anthropic 探测请求与错误归一化
+    mcp/client.ts    # MCP stdio / HTTP 调用、initialize 握手与记录
+    models/          # 模型类型 / 能力推断与深度探测
+    routes/api.ts    # REST 路由
+    types.ts / util.ts / errors.ts
+  renderer/          # React 前端（Vite）
+    index.html
+    theme.ts         # 主题状态、系统外观监听与持久化
+    public/theme-init.js # 首屏前应用主题，避免闪烁
+    main.tsx         # 入口
+    App.tsx          # 状态与数据加载
+    components/      # 侧栏、模型表格、请求记录、抽屉、弹窗、全局设置
+    styles.css       # 界面样式
+build/               # 应用图标（icns / ico / png）
+electron-builder.yml # 桌面打包配置
 scripts/
   mock-provider.mjs  # 本地 mock，OpenAI + Anthropic + embedding + rerank
-dist/public/         # pnpm build 生成的前端静态资源（Fastify 托管）
+  clean-release.mjs  # 构建后仅保留最终安装包
+dist/                # pnpm build 输出：main / server / renderer
+release/             # pnpm dist:* 输出（已忽略）
 ```
 
 ## 安全说明
 
-- 这是**本机开发工具**：默认只监听 `127.0.0.1`，接口没有鉴权。不要直接暴露到公网；如需远程访问，请自行加反向代理与认证。
-- API Key 以明文保存在 `data/providers.json`（该目录已在 `.gitignore` 中），请勿把数据目录提交到版本库；历史记录里的请求头只保存脱敏后的 Key；导出的配置文件同样包含明文 Key，请勿上传或共享。
+- 这是**本机工具**：独立服务默认只监听 `127.0.0.1`；桌面应用的内嵌服务监听随机本地端口，接口没有鉴权。不要直接暴露到公网；如需远程访问，请自行加反向代理与认证。
+- API Key 以明文保存在 `providers.json`（开发数据目录或桌面应用的用户数据目录），请勿提交或共享数据目录；历史记录里的请求头只保存脱敏后的 Key；导出的配置文件同样包含明文 Key，请勿上传或共享。
 - 历史记录会保存响应头与响应原文（可能包含模型输出），这些内容只保存在本地数据文件里。
 - 服务端不会把完整 Key 返回给浏览器，日志也不记录请求体。
+- Electron 窗口启用 `contextIsolation`、`sandbox`，禁用 Node 集成，只允许导航到内嵌服务的源；生产模式禁用 DevTools。页面通过 CSP 限制脚本、样式与连接来源。
+- Preload 仅通过 `contextBridge` 暴露主题读取 / 写入能力；渲染进程不接触 Node API。
 - MCP stdio 测试会在本机执行配置中的命令；HTTP 测试会向配置的 URL 发送请求（含配置的请求头）。调用记录中的请求头会对 `authorization`、`api-key`、`token`、`cookie` 等字段脱敏，但请求体与响应体可能包含敏感数据。

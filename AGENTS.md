@@ -1,41 +1,54 @@
 # AGENTS.md
 
 ## Project
-Local-only web tool for configuring OpenAI-compatible / Anthropic LLM providers, discovering and testing models, and configuring / calling MCP servers. Fastify 5 + TypeScript API, React 19 + Vite UI, JSON-file persistence. The user-facing source of truth is `README.md`; read it before changing protocol, API, or UI behavior.
+Electron desktop app for configuring OpenAI-compatible / Anthropic LLM providers, testing models, and configuring / calling MCP servers. The Electron main process embeds a Fastify 5 API; the UI is React 19 + Vite. TypeScript throughout, packaged with electron-builder. `README.md` is the user-facing source of truth for features, protocols, API, and data layout.
 
 ## Commands
 - `pnpm install`
-- `pnpm dev` — API on `127.0.0.1:8787` + Vite on `5173` (`/api` proxied); use http://127.0.0.1:5173 during development
-- `pnpm dev:api`, `pnpm dev:web` — run one side only
-- `pnpm typecheck` — server + web TypeScript (run before finishing)
-- `pnpm build` — compile server and build `dist/public`; `pnpm start` serves the built UI on 8787
-- `pnpm mock` — mock OpenAI/Anthropic provider at `http://127.0.0.1:4010/v1` (chat, embeddings, rerank, models)
-- No lint or automated test scripts; verify with typecheck/build and exercise the UI or API using the mock.
+- `pnpm dev` — starts Fastify (`8787`), Vite (`5173`), then opens Electron against the Vite dev URL
+- `pnpm dev:browser` — Fastify + Vite only; open http://127.0.0.1:5173
+- `pnpm dev:api`, `pnpm dev:web` — one side only
+- `pnpm typecheck` — Node (main/server) + renderer TypeScript
+- `pnpm build` — clean `dist/`, compile `src/main` + `src/server`, build renderer
+- `pnpm start` — run Electron against the built renderer; `pnpm start:server` runs the Fastify server alone
+- `pnpm dist:mac` — unsigned arm64 DMG in `release/`
+- `pnpm dist:win` — unsigned x64 portable ZIP in `release/`
+- `pnpm dist:win:installer` — NSIS installer; on Apple Silicon requires Rosetta 2
+- `pnpm pack` — unpacked app for local packaging checks (keeps intermediates)
+- `pnpm clean:release` — remove intermediates and keep only final `.dmg` / `.exe` / `.zip` artifacts
+- `pnpm mock` — mock OpenAI/Anthropic provider at `http://127.0.0.1:4010/v1`
+- No lint or automated tests; verify with typecheck/build, the mock provider, and a real launch.
 
 ## Layout
-- `src/app.ts` — Fastify instance, error handler, static hosting
-- `src/server.ts` — bind address, graceful shutdown
-- `src/routes/api.ts` — all REST endpoints and request validation
-- `src/store.ts` — JSON store, schema migration, atomic writes
-- `src/llm/client.ts` — provider requests and error normalization
-- `src/models/identify.ts`, `src/models/probes.ts` — model capability inference and deep probes
-- `src/mcp/client.ts` — MCP JSON-RPC over stdio / Streamable HTTP, including `initialize`
-- `web/src/App.tsx` — central UI state and handlers; `web/src/components/` — panels, drawers, modals; `web/src/styles.css` — global dark theme
-- `web/src/types.ts`, `web/src/api.ts` — mirror server payloads and wrap `fetch`
-- `data/providers.json` — gitignored runtime data; never edit while the server is running
+- `src/main/index.ts` — Electron main: single instance, BrowserWindow, embedded Fastify, shutdown, security policy, theme settings
+- `src/main/preload.cts` — sandboxed preload exposing only the theme bridge via `contextBridge`
+- `src/server/` — Fastify API, JSON store, LLM clients, model inference/probes, MCP client
+- `src/renderer/` — React/Vite UI; `App.tsx` is the state hub, `components/` panels/drawers/modals, `theme.ts` theme state, `public/theme-init.js` pre-paint theme, `styles.css` themed CSS variables
+- `build/` — app icons (`icon.icns`, `icon.ico`, `icon.png`)
+- `electron-builder.yml` — packaging targets, extra resources, NSIS/DMG options
+- `scripts/mock-provider.mjs` — local provider mock
+- `scripts/clean-release.mjs` — prune `release/` to final installers after packaging
+- Runtime data: dev/server mode uses `data/`; packaged app uses Electron `userData` + `/data`
+- Build output: `dist/main`, `dist/server`, `dist/renderer`; packaged artifacts: `release/`
 
 ## Architecture / conventions
-- Server is strict ESM (`module: NodeNext`): relative imports must end in `.js`, even from `.ts` files. The frontend uses Vite/Bundler resolution and no extensions.
+- Development: Electron loads Vite via `ELECTRON_DEV_URL`; the API runs as a separate tsx process. Production: Electron starts Fastify on an ephemeral `127.0.0.1` port and loads that URL; no external server is required.
+- Packaged renderer assets are copied to `resources/renderer` via electron-builder `extraResources`. `src/main/index.ts` resolves `process.resourcesPath/renderer`; do not try to serve them from inside `app.asar`.
+- Electron security: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, DevTools disabled when packaged, external navigation denied; keep it that way. CSP/security headers are set by Fastify static handling in `src/server/app.ts`. The preload may expose only the narrow theme API.
+- Themes: three preferences (`light`, `dark` black-gold, `system`), stored in Electron `userData/settings.json` via IPC and in browser `localStorage`. Apply via `document.documentElement.dataset.theme`; `src/renderer/styles.css` owns both palettes as CSS variables. Do not hardcode new UI colors outside the theme variables (the only intentional literals are theme-preview swatches). Keep `theme-init.js` in sync with `theme.ts`, and update `nativeTheme.themeSource` when the preference changes.
+- Vite dev proxy must match `^/api/` (not `/api`): renderer files live at the root (`/api.ts`), and a bare `/api` proxy would intercept the UI module request.
+- Server is strict ESM (`module: NodeNext`): relative imports must end in `.js`, even from `.ts`. Renderer uses Vite/Bundler resolution and no extensions.
 - Keep `tsx` for development and TypeScript 5.9; do not switch to Node native TS execution (it will not rewrite `.js` imports to `.ts`).
 - Fastify's error handler must be registered before routes; Fastify snapshots it per route.
-- Provider keys never leave the server: return `PublicProvider` (`apiKeyMasked`, `hasApiKey`) and mask secrets in history. MCP config headers/env are intentionally returned for editing, but mask `authorization` / `api-key` / `token` / `cookie` in stored call records. Never log request bodies.
-- Providers and models are separate records. Tests, manual model additions, and imports create model records. All outbound provider requests are recorded in `history`; MCP calls are recorded separately in `mcpHistory`.
-- The store file is currently version 4 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`). On schema changes, bump the version and add an `open()` migration path. Keep raw response bodies capped at 256 KB.
-- MCP stdio testing executes the configured command (only on explicit user test action); HTTP testing sends configured headers to the configured URL. SSE config is supported but SSE invocation is deliberately unsupported — keep UI and README consistent if implementing it.
-- UI is Chinese, dark-themed, three-column: sidebar (Providers / MCP tabs), main workspace, right-side history. Provider mode shows models + request history; MCP mode shows selected MCP info + test form + call history. Reuse existing CSS variables/classes; no router or state library.
-- Fastify serves `dist/public` with `cache-control: no-store`; Vite assets are content-hashed. Rebuild for 8787 after frontend changes.
-- pnpm 12 build approvals use `allowBuilds` in `pnpm-workspace.yaml` (currently esbuild); do not replace it with `onlyBuiltDependencies`.
-- This is a local tool with no auth/CORS. Keep the default `127.0.0.1` binding; do not expose it publicly.
+- Provider keys never leave the server: return `PublicProvider` (`apiKeyMasked`, `hasApiKey`) and mask secrets in history. MCP config headers/env are returned for editing, but mask `authorization` / `api-key` / `token` / `cookie` in stored call records. Never log request bodies.
+- Providers and models are separate records. Tests/manual additions/imports create model records. Provider traffic is stored in `history`; MCP calls in `mcpHistory`.
+- Store version is 4 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`). Bump the version and add an `open()` migration for schema changes. Cap raw response bodies at 256 KB.
+- MCP stdio tests execute the configured command only on explicit user action; HTTP tests send configured headers to the configured URL. SSE is config-only; its invocation is intentionally unsupported.
+- UI is Chinese, dark-themed, three columns: sidebar Providers/MCP; Provider mode = models + request history; MCP mode = selected service info/test form + call history. Reuse existing CSS variables/classes; no router/state library.
+- `dist:mac`, `dist:win`, and `dist:win:installer` run `clean:release` automatically; keep `release/` limited to final installer artifacts. Intermediate app dirs, blockmaps, and `builder-debug.yml` are disposable.
+- Packaged artifacts are unsigned. Mac target is arm64; Windows portable target is x64. Keep `identity: null` unless signing credentials are intentionally added.
+- pnpm 12 build approvals use `allowBuilds` (esbuild, electron, electron-winstaller). Do not replace it with `onlyBuiltDependencies`.
+- Node requirement is `>=22.12` (Electron 45). The app is local-only: keep the loopback binding and do not add remote exposure without auth.
 
 ## Docs
-`README.md` documents setup, protocols, API routes, data model, and security constraints. Update it whenever endpoints, persisted schema, MCP behavior, or user-visible workflows change.
+Update `README.md` for endpoint, schema, packaging, or user-visible workflow changes. `electron-builder.yml` is the authoritative packaging config.
