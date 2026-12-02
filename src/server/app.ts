@@ -2,18 +2,15 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { HttpError } from './errors.js';
 import { registerApiRoutes } from './routes/api.js';
 import { ProviderStore } from './store.js';
 
-const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-// src/ and dist/ both sit one level below the project root.
-const publicDir = path.resolve(moduleDir, '..', 'dist', 'public');
-
 export interface AppOptions {
   dataDir?: string;
   logger?: boolean;
+  /** Renderer assets. Electron passes the unpacked resources directory. */
+  webDir?: string;
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
@@ -23,6 +20,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     bodyLimit: 256 * 1024,
   });
 
+  const webDir = options.webDir ?? path.resolve(process.cwd(), 'dist', 'renderer');
   const store = await ProviderStore.open(
     options.dataDir ?? process.env.DATA_DIR ?? 'data',
   );
@@ -52,14 +50,20 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       .send({ error: status === 500 ? '服务内部错误' : fastifyError.message });
   });
 
-  await mkdir(publicDir, { recursive: true });
+  await mkdir(webDir, { recursive: true });
 
   await app.register(fastifyStatic, {
-    root: publicDir,
+    root: webDir,
     cacheControl: false,
     // Local tool: never let the browser keep stale HTML/CSS/JS between edits.
     setHeaders: (reply) => {
       reply.header('cache-control', 'no-store');
+      reply.header('x-content-type-options', 'nosniff');
+      reply.header('referrer-policy', 'no-referrer');
+      reply.header(
+        'content-security-policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      );
     },
   });
 
