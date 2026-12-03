@@ -1,11 +1,11 @@
 # AGENTS.md
 
 ## Project
-Electron desktop app for configuring OpenAI-compatible / Anthropic LLM providers, testing models, and configuring / calling MCP servers. The Electron main process embeds a Fastify 5 API; the UI is React 19 + Vite. TypeScript throughout, packaged with electron-builder. `README.md` is the user-facing source of truth for features, protocols, API, and data layout.
+Electron desktop app for configuring LLM providers over OpenAI Chat Completions (`/chat/completions`), OpenAI Responses (`/responses`) or Anthropic Messages (`/messages`), testing models, and configuring / calling MCP servers. The Electron main process embeds a Fastify 5 API; the UI is React 19 + Vite. TypeScript throughout, packaged with electron-builder. `README.md` is the user-facing source of truth for features, protocols, API, and data layout.
 
 ## Commands
 - `pnpm install`
-- `pnpm dev` — starts Fastify (`8787`), Vite (`5173`), then opens Electron against the Vite dev URL
+- `pnpm dev` — starts Fastify (`8787`), Vite (`5173`), then opens Electron against the Vite dev URL; `concurrently -k` means quitting Electron also stops the API/Vite processes
 - `pnpm dev:browser` — Fastify + Vite only; open http://127.0.0.1:5173
 - `pnpm dev:api`, `pnpm dev:web` — one side only
 - `pnpm typecheck` — Node (main/server) + renderer TypeScript
@@ -40,11 +40,13 @@ Electron desktop app for configuring OpenAI-compatible / Anthropic LLM providers
 - Server is strict ESM (`module: NodeNext`): relative imports must end in `.js`, even from `.ts`. Renderer uses Vite/Bundler resolution and no extensions.
 - Keep `tsx` for development and TypeScript 5.9; do not switch to Node native TS execution (it will not rewrite `.js` imports to `.ts`).
 - Fastify's error handler must be registered before routes; Fastify snapshots it per route.
+- Provider `kind` is `openai` (`/chat/completions`), `openai-responses` (`/responses`) or `anthropic` (`/messages`). Keep protocol-specific request bodies, response parsers, auth headers and probes in `src/server/llm/client.ts` / `src/server/models/probes.ts`; do not leak Responses-only fields (`input`, `max_output_tokens`, `text.format`, `reasoning.effort`) into the Chat Completions path. Model listing is `GET /models` for all three.
 - Provider keys never leave the server: return `PublicProvider` (`apiKeyMasked`, `hasApiKey`) and mask secrets in history. MCP config headers/env are returned for editing, but mask `authorization` / `api-key` / `token` / `cookie` in stored call records. Never log request bodies.
 - Providers and models are separate records. Tests/manual additions/imports create model records. Provider traffic is stored in `history`; MCP calls in `mcpHistory`.
-- Store version is 4 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`). Bump the version and add an `open()` migration for schema changes. Cap raw response bodies at 256 KB.
+- Model identification precedence is **upstream metadata > built-in catalog > name rules**. The curated catalog lives in `src/server/models/catalog.ts`; add standard model names there (with aliases/patterns, chat/JSON/vision, thinking, limits, config notes) rather than hardcoding new `MODEL_KNOWLEDGE` entries where possible. `lookupModelCatalog` normalizes vendor prefixes, Ollama tags, date snapshots and `-latest`; `GET /api/model-catalog?q=` exposes the same lookup. Catalog values are reference data and are labeled 「内置目录」 in the UI.
+- Store version is 4 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`). Bump the version and add an `open()` migration for schema changes. Cap raw response bodies at 256 KB. `ProviderStore.persist()` serializes writes with unique temp files; preserve that to avoid concurrent rename races.
 - MCP stdio tests execute the configured command only on explicit user action; HTTP tests send configured headers to the configured URL. SSE is config-only; its invocation is intentionally unsupported.
-- UI is Chinese, dark-themed, three columns: sidebar Providers/MCP; Provider mode = models + request history; MCP mode = selected service info/test form + call history. Reuse existing CSS variables/classes; no router/state library.
+- UI is Chinese, themed (light / black-gold dark / system, default dark), three columns: sidebar Providers/MCP; Provider mode = models + request history; MCP mode = selected service info/test form + call history. Reuse existing CSS variables/classes; no router/state library.
 - `dist:mac`, `dist:win`, and `dist:win:installer` run `clean:release` automatically; keep `release/` limited to final installer artifacts. Intermediate app dirs, blockmaps, and `builder-debug.yml` are disposable.
 - Packaged artifacts are unsigned. Mac target is arm64; Windows portable target is x64. Keep `identity: null` unless signing credentials are intentionally added.
 - pnpm 12 build approvals use `allowBuilds` (esbuild, electron, electron-winstaller). Do not replace it with `onlyBuiltDependencies`.

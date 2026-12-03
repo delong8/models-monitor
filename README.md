@@ -7,9 +7,11 @@
 ## 功能
 
 - **Provider 与 Model 分开记录**：Provider 只保存连接信息（名称、协议、Base URL、API Key），模型单独归属到 Provider
-- 支持两种协议：
-  - **OpenAI 兼容** — 对话 `POST {baseUrl}/chat/completions`，模型列表 `GET {baseUrl}/models`
-  - **Anthropic** — 对话 `POST {baseUrl}/messages`，模型列表 `GET {baseUrl}/models`（带 `anthropic-version`）
+- 支持三种协议：
+  - **OpenAI /chat/completions** — 对话 `POST {baseUrl}/chat/completions`，模型列表 `GET {baseUrl}/models`
+  - **OpenAI /responses** — 对话 `POST {baseUrl}/responses`，请求体使用 `input` / `max_output_tokens`，模型列表同为 `GET {baseUrl}/models`
+  - **Anthropic /messages** — 对话 `POST {baseUrl}/messages`，模型列表 `GET {baseUrl}/models`（带 `anthropic-version`）
+- 新建 / 编辑 Provider 时可在配置抽屉中切换以上三种协议；OpenAI Responses 与 Chat Completions 可复用同一个 Base URL，仅端点不同
 - **左侧 Providers / MCP 标签页**：Providers 管理大模型连接，MCP 管理 MCP Server 配置
 - **Provider 连通性检测**：不需要模型，直接调用模型列表接口，显示状态、延迟与模型数量
 - **模型全部测试**：按当前 Provider 的模型列表逐个测试（自动选择对话 / 向量 / 重排接口），测试过程中的每条请求都会实时出现在「请求记录」中，并汇总成功与失败数量
@@ -17,7 +19,8 @@
 - **手动添加模型**：表格上方「添加模型」可把未出现在 `/models` 中的模型 ID 直接保存到当前 Provider，无需先发测试请求
 - 「检测全部」批量检测所有 Provider 的连通性
 - **请求记录**：自动保存所有出站请求（对话测试、Provider 检测 / 模型发现），按 20 条/页从新到旧分页展示，新记录带入场动画；点击记录从右侧抽屉查看完整请求与响应，支持结构化 / 原始报文两种视图，并可一键复制为 cURL；可清除当前 Provider 的记录
-- **模型识别**：读取上游 `/models` 元数据，结合协议与模型命名规则推断类型、可选参数、内容类型与响应解析字段
+- **模型识别**：读取上游 `/models` 元数据，结合内置能力目录与模型命名规则推断类型、可选参数、内容类型与响应解析字段
+- **内置能力目录**：内置常见模型标准名称与别名（OpenAI / Anthropic / Gemini / DeepSeek / Qwen / GLM / Kimi / Grok / Llama / Mistral 等）的能力清单，命中后直接给出对话、JSON 模式、图片识别、思考级别、最大输入 / 输出与上下文窗口等参考值，并附配置项说明；可用 `GET /api/model-catalog?q=模型ID` 查询
 - **深度识别**：在模型表格行内发送少量极小探测请求，实测文本 / 图片输入、JSON 模式、工具调用、流式输出、推理参数等能力
 - 配置导出 / 导入：把 Provider 及其模型保存为本地 JSON 文件，或从文件恢复（去重合并）
 - API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
@@ -89,7 +92,7 @@ pnpm mock       # 终端 A：http://127.0.0.1:4010/v1
 pnpm dev        # 终端 B，打开 Electron 窗口（或使用 pnpm dev:browser + 浏览器）
 ```
 
-在界面中新建 Provider，协议选择 **OpenAI 兼容**，Base URL 填 `http://127.0.0.1:4010/v1`，API Key 随便填（mock 会校验是否携带 Key），保存后会自动检测并列出 mock 返回的 5 个模型（对话、推理、向量、重排）；点击任一模型再点「测试模型」即可看到对应类型的结果。把 Base URL 改成 `http://127.0.0.1:4998/v1` 可以观察失败态。
+在界面中新建 Provider，协议选择 **OpenAI /chat/completions**（或 **OpenAI /responses**），Base URL 填 `http://127.0.0.1:4010/v1`，API Key 随便填（mock 会校验是否携带 Key），保存后会自动检测并列出 mock 返回的 5 个模型（对话、推理、向量、重排）；点击任一模型再点「测试模型」即可看到对应类型的结果。mock 同时实现了 `/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/v1/embeddings` 与 `/v1/rerank`，三种协议都可以直接联调。把 Base URL 改成 `http://127.0.0.1:4998/v1` 可以观察失败态。
 
 mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时。
 
@@ -117,7 +120,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 
 - **Provider 检测**：调用 `GET {baseUrl}/models`（Anthropic 附带 `anthropic-version`），只需要 Base URL + Key，不需要模型；返回的模型列表会直接用于界面展示。
 - **模型测试**：按模型类型自动选择探测方式，避免用错接口：
-  - **对话 / 推理**：`POST {baseUrl}/chat/completions`（Anthropic 为 `/messages`），发送极短对话（默认提示词 `连通性测试：请只回复 OK。`，`max_tokens` 64）
+  - **对话 / 推理**：`POST {baseUrl}/chat/completions`（Anthropic 为 `/messages`，OpenAI Responses 为 `/responses`），发送极短对话（默认提示词 `连通性测试：请只回复 OK。`；Chat Completions / Messages 使用 `max_tokens` 64，Responses 使用 `max_output_tokens` 64）
   - **向量**：`POST {baseUrl}/embeddings`，`input` 为一段短文本，校验响应中的向量数组并展示维度
   - **重排**：`POST {baseUrl}/rerank`，`query` + 两段文档 + `top_n`，校验 `results[].relevance_score` 并展示最高相关度
   - **图像 / 语音**：暂不发送请求，直接提示当前不支持该类型的可用性测试
@@ -137,7 +140,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 
 右侧「请求记录」只展示当前选中 Provider 的请求；未选择 Provider 时为空。列表从新到旧排序、每页 20 条，底部提供上一页 / 下一页与总数；产生新请求时若停留在第 1 页，新条目会从顶部滑入，旧记录平滑下移一行（其他页会自动回到第 1 页）。标题栏的「清空」按钮可以清除当前 Provider 的全部请求记录（二次确认，不影响其他 Provider）。记录覆盖两类上游请求：
 
-- **对话测试**：`POST {baseUrl}/chat/completions` 或 `POST {baseUrl}/messages`
+- **对话测试**：`POST {baseUrl}/chat/completions`、`POST {baseUrl}/responses` 或 `POST {baseUrl}/messages`
 - **向量测试**：`POST {baseUrl}/embeddings`
 - **重排测试**：`POST {baseUrl}/rerank`
 - **模型发现 / Provider 检测**：`GET {baseUrl}/models`（选择 Provider、获取模型列表、检测全部时都会记录）
@@ -146,7 +149,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 点击任意记录，右侧滑出详情抽屉：
 
 - 结果：成功/失败、HTTP 状态码、延迟；对话记录展示回复与 token 用量，向量记录展示向量维度，重排记录展示最高相关度，模型发现记录展示模型列表
-- 请求：方法、协议、完整 URL、Base URL、超时、认证方式；对话记录额外有模型、`max_tokens`、提示词与实际请求体
+- 请求：方法、协议、完整 URL、Base URL、超时、认证方式；对话记录额外有模型、`max_tokens` / `max_output_tokens`、提示词与实际请求体
 - 请求头（`authorization` / `x-api-key` 已脱敏）
 - 响应头与响应原文（原样保存，失败响应也会保存；超过 256KB 截断并在标题标注）
 
@@ -248,30 +251,35 @@ MCP 配置按传输方式填写不同字段：
 点「测试模型」旁边的「模型识别」，会用当前 Provider 与模型请求 `GET {baseUrl}/models`，在弹窗中展示：
 
 - 基本信息：模型 ID、Provider、类型（对话 / 推理 / 向量 / 重排 / 图像 / 语音 / 未知）及识别依据
-- API 配置：按类型推断的接口地址（`/chat/completions`、`/messages`、`/embeddings` 等）、认证方式、测试超时与 `max_tokens`
-- **能力与限制**：是否支持文本 / 图片 / 音频 / 视频，以及最大输入 Token、最大输出 Token、上下文窗口
+- API 配置：按类型与协议推断的接口地址（`/chat/completions`、`/responses`、`/messages`、`/embeddings` 等）、认证方式、测试超时与 `max_tokens` / `max_output_tokens`
+- **能力与限制**：是否支持对话（chat）、JSON 模式（`response_format` / 结构化输出）、文本 / 图片 / 音频 / 视频，以及最大输入 Token、最大输出 Token、上下文窗口
+- **内置能力目录**：命中的标准模型名称、厂商 / 系列与匹配方式（标准名称 / 别名 / 名称模式），以及该模型的配置项说明；未命中时显示回退到元数据或名称规则
 - **思考级别**：可用的 reasoning levels（如 `minimal / low / medium / high`）、对应参数（`reasoning_effort`、`thinking_budget`、`enable_thinking` 等），并区分离散级别、开关、思考预算、固定推理与未知
 - 可选参数：按模型类型列出的常用参数与说明
 - 响应解析：当前工具会读取的响应字段
 - 上游元数据：`/models` 返回的该模型原始条目
 - 识别说明：推断依据、非对话模型的提示与局限说明
 
-能力、Token 限制与思考级别优先从上游元数据中解析（如 `architecture.input_modalities`、`modalities`、`capabilities`、`context_length`、`max_input_tokens`、`max_completion_tokens`、`reasoning_efforts`、`supported_parameters`、`reasoning` / `thinking` 等）。大多数 Provider 的 `/models` 只返回 `id / object / created / owned_by` 等基础字段；缺失时会按模型名称与常见规格推断，界面会逐项标注「上游元数据」或「推断参考值」，实际限制请以服务商为准。识别请求本身也会作为「模型发现」记录到请求历史。
+能力、Token 限制与思考级别按 **上游元数据 > 内置能力目录 > 模型名称规则** 的优先级取值（如 `architecture.input_modalities`、`modalities`、`capabilities`、`context_length`、`max_input_tokens`、`max_completion_tokens`、`reasoning_efforts`、`supported_parameters`、`reasoning` / `thinking` 等）。大多数 Provider 的 `/models` 只返回 `id / object / created / owned_by` 等基础字段；缺失时先查内置能力目录，再按模型名称与常见规格推断，界面会逐项标注「上游元数据」「内置目录」或「推断参考值」，实际限制请以服务商为准。识别请求本身也会作为「模型发现」记录到请求历史。
+
+内置目录位于 `src/server/models/catalog.ts`，按标准名称收录常见模型；查询前会归一化厂商前缀（`openai/gpt-4o`）、Ollama 标签（`qwen3:8b`）、日期版本后缀（`gpt-4o-2024-08-06`、`claude-sonnet-4-5-20250929`）与 `-latest`。目录提供的是参考规格，网关可能覆盖上下文长度或推理参数；需要以实测为准时仍可使用「深度识别」。
 
 ### 深度识别（能力探测）
 
 模型表格每行的「深度识别」会在确认后向该模型发送少量极小请求，实际探测：
 
 - 文本对话（基线）
-- JSON 模式（`response_format`）
+- JSON 模式（Chat Completions 用 `response_format`，Responses 用 `text.format`）
 - 工具调用（tools）
-- 图片输入（1×1 PNG data URI）
+- 图片输入（1×1 PNG data URI；Responses 使用 `input_image`）
 - 流式输出（`stream: true`）
-- 推理参数（`reasoning_effort: low`）
+- 推理参数（Chat Completions 用 `reasoning_effort: low`，Responses 用 `reasoning.effort: low`）
 
-OpenAI 兼容模型共 6 个探测，Anthropic 会跳过 JSON 模式与推理参数（共 4 个）；每个请求输出不超过 16 tokens。探测前会提示预计请求数与可能费用。
+Chat Completions / Responses 各 6 个探测，Anthropic 会跳过 JSON 模式与推理参数（共 4 个）；Chat Completions 每条约 8–16 个输出 token，Responses 因推理 token 计入上限而使用 32–64。探测前会提示预计请求数与可能费用。
 
-结果按项显示「支持 / 不支持 / 跳过 / 未确定」，并汇总多模态实测能力；探测请求记录为「能力探测」，**不会覆盖**模型的最近测试状态。Token 限制无法通过小请求验证，仍来自元数据或规格推断。
+结果按项显示「支持 / 不支持 / 跳过 / 未确定」，并汇总多模态实测能力；探测请求记录为「能力探测」，**不会覆盖**模型的最近测试状态。Token 限制无法通过小请求验证，仍来自上游元数据、内置能力目录或名称规格推断。
+
+模型行展开详情在深度识别前展示名称 / 内置目录匹配的能力范围与参考限制；对某个模型完成一次深度识别后，该行改为展示本次实测结果（含每项探测状态、延迟与说明，当前运行期间保留），Token 限制与思考级别仍标注为目录 / 元数据参考值。删除 Provider 或模型记录时会同时清除对应的实测结果。
 
 ![深度识别](./docs/deep-identify.png)
 
@@ -284,9 +292,10 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 健康检查 |
+| `GET` | `/api/model-catalog?q=…` | 内置能力目录；省略 `q` 返回全部条目，`q` 支持标准名称、别名、厂商前缀与日期版本后缀 |
 | `GET` | `/api/providers` | Provider 列表（Key 脱敏，含各自模型） |
 | `GET` | `/api/providers/:id` | 单个 Provider |
-| `POST` | `/api/providers` | 新建，body：`{ name, kind, baseUrl, apiKey? }`（不需要模型） |
+| `POST` | `/api/providers` | 新建，body：`{ name, kind, baseUrl, apiKey? }`（不需要模型；`kind` 为 `openai` / `openai-responses` / `anthropic`） |
 | `PUT` | `/api/providers/:id` | 更新；`apiKey` 省略或为空表示保留原值 |
 | `DELETE` | `/api/providers/:id` | 删除（同时清理其模型与历史记录） |
 | `POST` | `/api/provider-check` | 检测 Provider 连通性并返回模型列表 |
@@ -385,9 +394,9 @@ src/
     server.ts        # 独立服务入口
     app.ts           # Fastify 实例、静态资源、CSP、错误处理
     store.ts         # JSON 文件存储（临时文件 + rename 原子写入）
-    llm/client.ts    # OpenAI / Anthropic 探测请求与错误归一化
+    llm/client.ts    # OpenAI Chat Completions / Responses、Anthropic Messages 请求与错误归一化
     mcp/client.ts    # MCP stdio / HTTP 调用、initialize 握手与记录
-    models/          # 模型类型 / 能力推断与深度探测
+    models/          # 内置能力目录、模型类型 / 能力推断与深度探测
     routes/api.ts    # REST 路由
     types.ts / util.ts / errors.ts
   renderer/          # React 前端（Vite）
@@ -401,7 +410,7 @@ src/
 build/               # 应用图标（icns / ico / png）
 electron-builder.yml # 桌面打包配置
 scripts/
-  mock-provider.mjs  # 本地 mock，OpenAI + Anthropic + embedding + rerank
+  mock-provider.mjs  # 本地 mock，OpenAI Chat/Responses + Anthropic + embedding + rerank
   clean-release.mjs  # 构建后仅保留最终安装包
 dist/                # pnpm build 输出：main / server / renderer
 release/             # pnpm dist:* 输出（已忽略）
