@@ -1,5 +1,12 @@
 import type { LimitSource, ModelInfo } from '../types';
-import { formatTokens, limitSourceLabel, reasoningLabel } from '../utils';
+import {
+  capabilitySourceLabel,
+  catalogMatchLabel,
+  formatTokens,
+  limitSourceLabel,
+  providerKindLabel,
+  reasoningLabel,
+} from '../utils';
 
 interface ModelInfoModalProps {
   info: ModelInfo;
@@ -9,12 +16,26 @@ interface ModelInfoModalProps {
 }
 
 
-const CAPABILITIES = [
-  { key: 'text', label: '文本' },
+type CapabilityKey = 'chat' | 'json' | 'image' | 'text' | 'audio' | 'video';
+
+const CAPABILITIES: Array<{ key: CapabilityKey; label: string }> = [
+  { key: 'chat', label: '对话' },
+  { key: 'json', label: 'JSON' },
   { key: 'image', label: '图片' },
+  { key: 'text', label: '文本' },
   { key: 'audio', label: '音频' },
   { key: 'video', label: '视频' },
-] as const;
+];
+
+function capabilityState(value: boolean | null): {
+  status: 'supported' | 'unsupported' | 'unknown';
+  icon: string;
+  text: string;
+} {
+  if (value === true) return { status: 'supported', icon: '✓', text: '支持' };
+  if (value === false) return { status: 'unsupported', icon: '✕', text: '不支持' };
+  return { status: 'unknown', icon: '?', text: '未知' };
+}
 
 function LimitValue({ value, source }: { value: number | null; source: LimitSource }) {
   if (value === null) return <span>未知</span>;
@@ -61,7 +82,7 @@ export function ModelInfoModal(props: ModelInfoModalProps) {
         <div id="model-info-body" className="modal-body">
           {info.listOk ? null : (
             <div className="info-warning">
-              无法获取上游模型列表：{info.listError ?? '未知错误'}。以下信息来自本地名称规则推断。
+              无法获取上游模型列表：{info.listError ?? '未知错误'}。以下信息来自内置能力目录或本地名称规则推断。
             </div>
           )}
 
@@ -69,10 +90,17 @@ export function ModelInfoModal(props: ModelInfoModalProps) {
             <h3>基本信息</h3>
             <div className="tag-list">
               <span className="tag type">{profile.categoryLabel}</span>
+              <span className="tag">{providerKindLabel(info.kind)}</span>
               <span className="tag">
-                {info.kind === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'}
+                {profile.catalog
+                  ? '内置目录 + 上游元数据'
+                  : info.metadata
+                    ? '上游元数据 + 名称推断'
+                    : '名称推断'}
               </span>
-              <span className="tag">{info.metadata ? '上游元数据 + 名称推断' : '名称推断'}</span>
+              {profile.catalog ? (
+                <span className="tag">目录 · {profile.catalog.id}</span>
+              ) : null}
             </div>
             <dl className="detail-grid">
               <dt>模型 ID</dt>
@@ -97,30 +125,64 @@ export function ModelInfoModal(props: ModelInfoModalProps) {
               <dt>测试超时</dt>
               <dd>{props.timeoutMs} ms</dd>
               <dt>测试输出上限</dt>
-              <dd>max_tokens 64</dd>
+              <dd>
+                {info.kind === 'openai-responses' ? 'max_output_tokens' : 'max_tokens'} 64
+              </dd>
             </dl>
+          </section>
+
+          <section className="detail-section">
+            <h3>内置能力目录</h3>
+            {profile.catalog ? (
+              <>
+                <dl className="detail-grid">
+                  <dt>标准名称</dt>
+                  <dd>{profile.catalog.id}</dd>
+                  <dt>厂商 / 系列</dt>
+                  <dd>
+                    {profile.catalog.vendor} · {profile.catalog.family}
+                  </dd>
+                  <dt>匹配方式</dt>
+                  <dd>
+                    {catalogMatchLabel(profile.catalog.matchKind)}
+                    {profile.catalog.matchedName !== profile.catalog.id
+                      ? `（${profile.catalog.matchedName}）`
+                      : ''}
+                  </dd>
+                </dl>
+                {profile.configNotes.length > 0 ? (
+                  <ul className="info-notes">
+                    {profile.configNotes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="detail-note">该标准模型没有额外的配置项说明。</p>
+                )}
+              </>
+            ) : (
+              <p className="detail-note">
+                未命中内置能力目录；能力、Token 限制与思考级别由上游元数据或模型名称规则推断。
+              </p>
+            )}
           </section>
 
           <section className="detail-section">
             <h3>能力与限制</h3>
             <div className="capability-grid">
               {CAPABILITIES.map(({ key, label }) => {
-                const supported = profile.capabilities[key];
+                const state = capabilityState(profile.capabilities[key]);
                 return (
-                  <div
-                    className={`capability ${supported ? 'supported' : 'unsupported'}`}
-                    key={key}
-                  >
-                    <span className="capability-icon">{supported ? '✓' : '✕'}</span>
+                  <div className={`capability ${state.status}`} key={key}>
+                    <span className="capability-icon">{state.icon}</span>
                     <span>{label}</span>
-                    <span className="capability-state">{supported ? '支持' : '不支持'}</span>
+                    <span className="capability-state">{state.text}</span>
                   </div>
                 );
               })}
             </div>
             <p className="detail-note">
-              能力来源：
-              {profile.capabilities.source === 'metadata' ? '上游 /models 元数据' : '模型名称推断'}
+              能力来源：{capabilitySourceLabel(profile.capabilities.source)}
             </p>
             <dl className="detail-grid">
               <dt>最大输入</dt>

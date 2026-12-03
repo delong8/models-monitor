@@ -1,5 +1,5 @@
 import type { DeepProbeResult, LimitSource, ModelProfile } from '../types';
-import { formatTokens, limitSourceLabel } from '../utils';
+import { formatTokens, limitSourceLabel, probeStatus } from '../utils';
 
 interface DeepInfoModalProps {
   model: string;
@@ -9,13 +9,6 @@ interface DeepInfoModalProps {
   error?: string;
   profile?: ModelProfile;
   onClose: () => void;
-}
-
-function probeStatus(probe: DeepProbeResult): { label: string; className: string } {
-  if (probe.skipped) return { label: '跳过', className: 'muted' };
-  if (probe.supported === true) return { label: '支持', className: 'ok' };
-  if (probe.supported === false) return { label: '不支持', className: 'fail' };
-  return { label: '未确定', className: 'warn' };
 }
 
 function LimitValue({ value, source }: { value: number | null; source: LimitSource }) {
@@ -38,12 +31,18 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
     {
       label: '文本',
       supported: baseline?.supported ?? profile?.capabilities.text ?? null,
-      source: baseline ? '实测' : profile ? '推断' : '未知',
+      source: baseline
+        ? '实测'
+        : profile?.capabilities.source === 'catalog'
+          ? '目录'
+          : profile
+            ? '推断'
+            : '未知',
     },
     {
       label: '图片',
       supported: image?.supported ?? profile?.capabilities.image ?? null,
-      source: image ? '实测' : profile ? '推断' : '未知',
+      source: image ? '实测' : profile?.capabilities.source === 'catalog' ? '目录' : profile ? '推断' : '未知',
     },
     {
       label: '音频',
@@ -91,7 +90,7 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
               <div>
                 <strong>正在逐个探测模型能力…</strong>
                 <p className="detail-note">
-                  会发送少量极小请求（输出 ≤16 tokens），每条请求都会记录到「请求记录」，可能需要数秒。
+                  会发送少量极小请求（输出 ≤64 tokens），每条请求都会记录到「请求记录」，可能需要数秒。
                 </p>
               </div>
             </div>
@@ -182,7 +181,7 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
               <section className="detail-section">
                 <h3>说明</h3>
                 <ul className="info-notes">
-                  <li>深度识别通过少量极小请求实际探测，每条约 8–16 个输出 token，可能产生少量费用。</li>
+                  <li>深度识别通过少量极小请求实际探测，每条约 8–64 个输出 token，可能产生少量费用。</li>
                   <li>图片探测使用 1×1 PNG 的 data URI；网关拒绝 data URI 不代表模型不支持图片。</li>
                   <li>文本 / 图片为实测结果；音频 / 视频与 Token 限制仍需以服务商文档为准。</li>
                 </ul>

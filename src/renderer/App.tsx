@@ -17,6 +17,7 @@ import type {
   AddModelResponse,
   DeepInfoResponse,
   DeepProbeResult,
+  DeepProbeRun,
   HistoryResponse,
   ImportResult,
   McpCallRecord,
@@ -108,6 +109,7 @@ export function App() {
     error?: string;
   } | null>(null);
   const deepRunRef = useRef(0);
+  const [deepResults, setDeepResults] = useState<Record<string, DeepProbeRun>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const selectedProvider = useMemo(
@@ -128,6 +130,18 @@ export function App() {
     const names = [...new Set([...discovered, ...saved.keys()])].sort((a, b) => a.localeCompare(b));
     return { names, saved };
   }, [selectedProvider, discovered]);
+
+  // Deep-identification runs are keyed by provider + model so switching
+  // providers never shows another provider's measured capabilities.
+  const modelDeepResults = useMemo(() => {
+    if (!selectedProvider) return {} as Record<string, DeepProbeRun>;
+    const prefix = `${selectedProvider.id}:`;
+    const result: Record<string, DeepProbeRun> = {};
+    for (const [key, value] of Object.entries(deepResults)) {
+      if (key.startsWith(prefix)) result[key.slice(prefix.length)] = value;
+    }
+    return result;
+  }, [deepResults, selectedProvider]);
 
   const notify = useCallback((message: string, type: ToastKind = 'info') => {
     setToast({ message, type });
@@ -607,11 +621,18 @@ export function App() {
       await api(`/api/providers/${id}`, { method: 'DELETE' });
       setProviders((prev) => prev.filter((entry) => entry.id !== id));
 
+      setDeepResults((prev) => {
+        const prefix = `${id}:`;
+        return Object.fromEntries(
+          Object.entries(prev).filter(([key]) => !key.startsWith(prefix)),
+        );
+      });
       if (selectedId === id) {
         setSelectedId(null);
         setConfigOpen(false);
         setDetailRecord(null);
         setModelInfo(null);
+        setDeepInfo(null);
       } else if (configProviderId === id) {
         setConfigOpen(false);
         setConfigProviderId(null);
@@ -820,6 +841,15 @@ export function App() {
           probing: false,
           probes: data.probes,
         });
+        if (data.probes.length > 0) {
+          setDeepResults((prev) => ({
+            ...prev,
+            [`${provider.id}:${model}`]: {
+              testedAt: new Date().toISOString(),
+              probes: data.probes,
+            },
+          }));
+        }
       }
       if (selectedIdRef.current === provider.id) {
         await fetchHistory(provider.id, 1, true);
@@ -850,6 +880,13 @@ export function App() {
             : p,
         ),
       );
+      setDeepResults((prev) => {
+        const key = `${providerId}:${model.name}`;
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       if (modelInput.trim() === model.name) {
         setModelInput('');
         setResult(null);
@@ -1133,6 +1170,7 @@ export function App() {
               setAddModelOpen(true);
             }}
             deepProbing={deepInfo?.probing ?? false}
+            deepResults={modelDeepResults}
             onDeepIdentifyModel={(model) => void deepIdentifyModel(model)}
             onRefresh={() => {
               if (selectedId) void runCheck(selectedId);

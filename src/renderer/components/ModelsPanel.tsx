@@ -1,18 +1,22 @@
 import { Fragment } from 'react';
 import type {
+  DeepProbeRun,
   LimitSource,
   ModelConfig,
   ModelProfile,
   ModelTypeSummary,
+  ProbeId,
   ProviderCheck,
   PublicProvider,
   TestResult,
 } from '../types';
 import {
+  capabilitySourceLabel,
   formatRelative,
   formatTime,
   formatTokens,
   limitSourceLabel,
+  probeStatus,
   reasoningLabel,
 } from '../utils';
 
@@ -41,6 +45,7 @@ interface ModelsPanelProps {
   onAddModel: () => void;
   testingAllModels: { current: number; total: number } | null;
   deepProbing: boolean;
+  deepResults: Record<string, DeepProbeRun>;
   onDeepIdentifyModel: (model?: string) => void;
   onRemoveModel: (id: string) => void;
   onPromptChange: (value: string) => void;
@@ -181,6 +186,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
                   const statusClass = lastTest ? (lastTest.ok ? 'ok' : 'fail') : 'muted';
                   const typeLabel = props.modelTypes[name]?.label ?? '—';
                   const profile = props.modelProfiles[name];
+                  const deep = props.deepResults[name];
                   const expanded = props.expandedModels.has(name);
 
                   return (
@@ -270,7 +276,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
                     {expanded ? (
                       <tr className="model-detail-row">
                         <td colSpan={6}>
-                          <ModelDetail model={model} profile={profile} />
+                          <ModelDetail model={model} profile={profile} deep={deep} />
                         </td>
                       </tr>
                     ) : null}
@@ -355,12 +361,22 @@ export function ModelsPanel(props: ModelsPanelProps) {
   );
 }
 
-const CAPABILITIES = [
-  { key: 'text', label: '文本' },
+type CapabilityKey = 'chat' | 'json' | 'image' | 'text' | 'audio' | 'video';
+
+const CAPABILITIES: Array<{ key: CapabilityKey; label: string }> = [
+  { key: 'chat', label: '对话' },
+  { key: 'json', label: 'JSON' },
   { key: 'image', label: '图片' },
+  { key: 'text', label: '文本' },
   { key: 'audio', label: '音频' },
   { key: 'video', label: '视频' },
-] as const;
+];
+
+function capMini(value: boolean | null): { icon: string; className: string } {
+  if (value === true) return { icon: '✓', className: ' ok' };
+  if (value === false) return { icon: '✕', className: '' };
+  return { icon: '?', className: ' unknown' };
+}
 
 function LimitMini({ value, source }: { value: number | null; source: LimitSource }) {
   if (value === null) return <span>未知</span>;
@@ -372,66 +388,131 @@ function LimitMini({ value, source }: { value: number | null; source: LimitSourc
   );
 }
 
-function ModelDetail({ model, profile }: { model?: ModelConfig; profile?: ModelProfile }) {
+const DEEP_CAPABILITIES: Array<{ id: ProbeId; label: string }> = [
+  { id: 'baseline', label: '对话' },
+  { id: 'json', label: 'JSON' },
+  { id: 'image', label: '图片' },
+  { id: 'tools', label: '工具' },
+  { id: 'stream', label: '流式' },
+  { id: 'reasoning', label: '推理' },
+];
+
+function ProfileGrid({ profile }: { profile?: ModelProfile }) {
+  if (!profile) return <p className="detail-note">暂无 Token 限制与思考级别信息。</p>;
+
+  return (
+    <dl className="detail-grid compact">
+      <dt>最大输入</dt>
+      <dd>
+        <LimitMini value={profile.limits.maxInputTokens} source={profile.limits.sources.maxInput} />
+      </dd>
+      <dt>最大输出</dt>
+      <dd>
+        <LimitMini
+          value={profile.limits.maxOutputTokens}
+          source={profile.limits.sources.maxOutput}
+        />
+      </dd>
+      <dt>上下文窗口</dt>
+      <dd>
+        <LimitMini
+          value={profile.limits.contextWindow}
+          source={profile.limits.sources.context}
+        />
+      </dd>
+      <dt>思考级别</dt>
+      <dd>
+        {profile.reasoning.levels.length > 0 ? (
+          <span className="reasoning-levels">
+            {profile.reasoning.levels.map((level) => (
+              <span className="tag" key={level}>
+                {level}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span>{reasoningLabel(profile.reasoning)}</span>
+        )}
+        {profile.reasoning.parameter ? (
+          <span className="reasoning-param">参数 {profile.reasoning.parameter}</span>
+        ) : null}
+      </dd>
+    </dl>
+  );
+}
+
+function ModelDetail({
+  model,
+  profile,
+  deep,
+}: {
+  model?: ModelConfig;
+  profile?: ModelProfile;
+  deep?: DeepProbeRun;
+}) {
   const lastTest = model?.lastTest;
+  const hasDeep = Boolean(deep && deep.probes.length > 0);
 
   return (
     <div className="model-detail">
       <div className="model-detail-col">
-        <h4>能力与限制</h4>
-        {profile ? (
+        <h4>{hasDeep ? '深度识别结果' : '能力与限制'}</h4>
+        {hasDeep && deep ? (
           <>
             <div className="model-detail-tags">
-              {CAPABILITIES.map(({ key, label }) => {
-                const supported = profile.capabilities[key];
+              {DEEP_CAPABILITIES.map(({ id, label }) => {
+                const probe = deep.probes.find((entry) => entry.id === id);
+                if (!probe) return null;
+                const state = capMini(probe.skipped ? null : probe.supported);
                 return (
-                  <span className={`cap-mini${supported ? ' ok' : ''}`} key={key}>
-                    {supported ? '✓' : '✕'} {label}
+                  <span className={`cap-mini${state.className}`} key={id}>
+                    {state.icon} {label}
                   </span>
                 );
               })}
             </div>
             <dl className="detail-grid compact">
-              <dt>最大输入</dt>
-              <dd>
-                <LimitMini value={profile.limits.maxInputTokens} source={profile.limits.sources.maxInput} />
-              </dd>
-              <dt>最大输出</dt>
-              <dd>
-                <LimitMini
-                  value={profile.limits.maxOutputTokens}
-                  source={profile.limits.sources.maxOutput}
-                />
-              </dd>
-              <dt>上下文窗口</dt>
-              <dd>
-                <LimitMini
-                  value={profile.limits.contextWindow}
-                  source={profile.limits.sources.context}
-                />
-              </dd>
-              <dt>思考级别</dt>
-              <dd>
-                {profile.reasoning.levels.length > 0 ? (
-                  <span className="reasoning-levels">
-                    {profile.reasoning.levels.map((level) => (
-                      <span className="tag" key={level}>
-                        {level}
-                      </span>
-                    ))}
-                  </span>
-                ) : (
-                  <span>{reasoningLabel(profile.reasoning)}</span>
-                )}
-                {profile.reasoning.parameter ? (
-                  <span className="reasoning-param">参数 {profile.reasoning.parameter}</span>
-                ) : null}
-              </dd>
+              {deep.probes.map((probe) => {
+                const status = probeStatus(probe);
+                return (
+                  <Fragment key={probe.id}>
+                    <dt>{probe.label}</dt>
+                    <dd>
+                      <span className={`probe-badge ${status.className}`}>{status.label}</span>
+                      {probe.skipped
+                        ? ' 未执行'
+                        : ` ${Number(probe.latencyMs) || 0} ms`}
+                      {probe.note ? (
+                        <span className="detail-note"> · {probe.note}</span>
+                      ) : null}
+                    </dd>
+                  </Fragment>
+                );
+              })}
             </dl>
+            <ProfileGrid profile={profile} />
             <p className="detail-note">
-              能力来源：
-              {profile.capabilities.source === 'metadata' ? '上游元数据' : '模型名称推断'}
+              能力来源：深度识别实测（{formatTime(deep.testedAt)}）；Token 限制与思考级别为目录 / 元数据参考值。
             </p>
+          </>
+        ) : profile ? (
+          <>
+            <div className="model-detail-tags">
+              {CAPABILITIES.map(({ key, label }) => {
+                const state = capMini(profile.capabilities[key]);
+                return (
+                  <span className={`cap-mini${state.className}`} key={key}>
+                    {state.icon} {label}
+                  </span>
+                );
+              })}
+            </div>
+            <ProfileGrid profile={profile} />
+            <p className="detail-note">
+              能力来源：{capabilitySourceLabel(profile.capabilities.source)}
+              {profile.catalog ? `（目录 ${profile.catalog.id}）` : ''}
+            </p>
+            <p className="detail-note">未进行深度识别，以上为名称匹配的参考结果。</p>
           </>
         ) : (
           <p className="detail-note">暂无模型能力信息，点击「深度识别」获取。</p>

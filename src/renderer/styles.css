@@ -1516,6 +1516,11 @@ body.modal-open {
   color: var(--ok-text);
 }
 
+.cap-mini.unknown {
+  border-style: dashed;
+  opacity: 0.8;
+}
+
 .detail-grid.compact {
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 4px 10px;
@@ -1757,7 +1762,7 @@ body.modal-open {
 
 .capability-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -1783,6 +1788,11 @@ body.modal-open {
 
 .capability.unsupported {
   opacity: 0.6;
+}
+
+.capability.unknown {
+  border-style: dashed;
+  opacity: 0.8;
 }
 
 .capability-icon {

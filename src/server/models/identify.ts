@@ -1,4 +1,5 @@
 import type { ProviderKind } from '../types.js';
+import { lookupModelCatalog, type ModelCatalogEntry } from './catalog.js';
 
 export type ModelCategory =
   | 'chat'
@@ -9,7 +10,7 @@ export type ModelCategory =
   | 'audio'
   | 'unknown';
 
-export type LimitSource = 'metadata' | 'inferred' | 'unknown';
+export type LimitSource = 'metadata' | 'catalog' | 'inferred' | 'unknown';
 
 export interface ModelParam {
   name: string;
@@ -17,11 +18,15 @@ export interface ModelParam {
 }
 
 export interface ModelCapabilities {
+  /** Whether the model can be used for chat completions. */
+  chat: boolean;
   text: boolean;
   image: boolean;
   audio: boolean;
   video: boolean;
-  source: 'metadata' | 'inferred';
+  /** Native JSON mode / structured output (`response_format`). null = unknown. */
+  json: boolean | null;
+  source: 'metadata' | 'catalog' | 'inferred';
 }
 
 export interface ModelLimits {
@@ -45,6 +50,15 @@ export interface ModelReasoning {
   source: LimitSource;
 }
 
+/** The built-in catalog entry a model ID resolved to, if any. */
+export interface ModelCatalogRef {
+  id: string;
+  vendor: string;
+  family: string;
+  matchedName: string;
+  matchKind: 'canonical' | 'alias' | 'pattern';
+}
+
 export interface ModelProfile {
   category: ModelCategory;
   categoryLabel: string;
@@ -56,6 +70,9 @@ export interface ModelProfile {
   reasoning: ModelReasoning;
   responseFields: string[];
   metadataProvided: boolean;
+  catalog: ModelCatalogRef | null;
+  /** Configuration suggestions from the built-in catalog entry. */
+  configNotes: string[];
   notes: string[];
 }
 
@@ -168,7 +185,11 @@ const REASONING_KNOWLEDGE: ReasoningKnowledge[] = [
   { test: /gpt-(4o|4\.1|4-turbo|3\.5)/i, supported: false, kind: 'none' },
 ];
 
-function inferReasoning(model: string, category: ModelCategory): ModelReasoning {
+function inferReasoning(
+  model: string,
+  category: ModelCategory,
+  catalog: ModelCatalogEntry | null,
+): ModelReasoning {
   if (!CHAT_CATEGORIES.includes(category)) {
     return {
       supported: false,
@@ -177,6 +198,10 @@ function inferReasoning(model: string, category: ModelCategory): ModelReasoning 
       parameter: null,
       source: category === 'unknown' ? 'unknown' : 'inferred',
     };
+  }
+
+  if (catalog) {
+    return { ...catalog.thinking, source: 'catalog' };
   }
 
   const knowledge = REASONING_KNOWLEDGE.find((entry) => entry.test.test(model));
@@ -309,7 +334,9 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
 }
 
-function inferCategory(model: string): ModelCategory {
+function inferCategory(model: string, catalog: ModelCatalogEntry | null): ModelCategory {
+  if (catalog) return catalog.category;
+
   const name = model.toLowerCase();
 
   // Order matters: bge-reranker must not fall through to the embedding rule.
@@ -432,6 +459,43 @@ function readMetadataCapabilities(
   return result;
 }
 
+interface MetadataJson {
+  found: boolean;
+  value?: boolean;
+}
+
+function readMetadataJson(metadata: Record<string, unknown> | null): MetadataJson {
+  if (!metadata) return { found: false };
+
+  for (const key of [
+    'supports_json',
+    'supports_json_mode',
+    'json_mode',
+    'supports_structured_outputs',
+    'structured_outputs',
+  ]) {
+    const value = metadata[key];
+    if (typeof value === 'boolean') return { found: true, value };
+  }
+
+  const supportedParameters = metadata.supported_parameters;
+  if (Array.isArray(supportedParameters)) {
+    const params = supportedParameters
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.toLowerCase());
+    if (
+      params.some(
+        (param) =>
+          param === 'response_format' || param === 'json_mode' || param === 'json_schema',
+      )
+    ) {
+      return { found: true, value: true };
+    }
+  }
+
+  return { found: false };
+}
+
 function readNumber(
   metadata: Record<string, unknown> | null,
   keys: string[],
@@ -450,22 +514,42 @@ function readNumber(
   return { value: null, present: false };
 }
 
+type CapabilityFlags = Pick<
+  ModelCapabilities,
+  'chat' | 'text' | 'image' | 'audio' | 'video' | 'json'
+>;
+
 function inferCapabilities(
   model: string,
   category: ModelCategory,
-): Pick<ModelCapabilities, 'text' | 'image' | 'audio' | 'video'> {
+  catalog: ModelCatalogEntry | null,
+): CapabilityFlags {
+  if (catalog) {
+    return {
+      chat: catalog.chat,
+      text: catalog.chat || category === 'embedding' || category === 'rerank',
+      image: catalog.vision,
+      audio: catalog.audio || category === 'audio',
+      video: catalog.video,
+      json: catalog.json,
+    };
+  }
+
   const name = model.toLowerCase();
   const video = /video|sora|veo|kling|runway|pika|wan2|hunyuan-video/i.test(name);
+  const chat = CHAT_CATEGORIES.includes(category);
 
   if (category === 'embedding' || category === 'rerank') {
-    return { text: true, image: false, audio: false, video: false };
+    return { chat: false, text: true, image: false, audio: false, video: false, json: false };
   }
 
   return {
+    chat,
     text: true,
     image: category === 'image' || supportsVision(model),
     audio: category === 'audio',
     video,
+    json: chat ? null : false,
   };
 }
 
@@ -491,11 +575,27 @@ function interfacePath(category: ModelCategory, kind: ProviderKind): string {
     case 'audio':
       return '/audio/transcriptions';
     default:
-      return kind === 'anthropic' ? '/messages' : '/chat/completions';
+      return kind === 'anthropic'
+        ? '/messages'
+        : kind === 'openai-responses'
+          ? '/responses'
+          : '/chat/completions';
   }
 }
 
-function optionalParams(category: ModelCategory): ModelParam[] {
+function optionalParams(category: ModelCategory, kind: ProviderKind): ModelParam[] {
+  if (kind === 'openai-responses' && (category === 'chat' || category === 'reasoning')) {
+    return [
+      { name: 'input', note: '对话输入（字符串或消息数组）' },
+      { name: 'max_output_tokens', note: '最大输出 token 数（含推理 token）' },
+      { name: 'stream', note: '流式返回（SSE 事件）' },
+      { name: 'text.format', note: 'JSON 模式 / 结构化输出' },
+      { name: 'reasoning.effort', note: '推理强度（部分模型支持）' },
+      { name: 'tools', note: '函数工具调用' },
+      { name: 'store', note: '是否在服务端保存响应，默认 true' },
+    ];
+  }
+
   switch (category) {
     case 'embedding':
       return [
@@ -531,6 +631,7 @@ function optionalParams(category: ModelCategory): ModelParam[] {
         { name: 'stream', note: '流式返回' },
         { name: 'stop', note: '停止序列' },
         { name: 'reasoning_effort', note: '推理强度（部分模型支持）' },
+        { name: 'response_format', note: 'JSON 模式 / 结构化输出（部分模型支持）' },
       ];
     case 'chat':
       return [
@@ -541,6 +642,7 @@ function optionalParams(category: ModelCategory): ModelParam[] {
         { name: 'stop', note: '停止序列' },
         { name: 'presence_penalty', note: '话题重复惩罚' },
         { name: 'frequency_penalty', note: '词频重复惩罚' },
+        { name: 'response_format', note: 'JSON 模式 / 结构化输出（部分模型支持）' },
       ];
     default:
       return [
@@ -563,14 +665,18 @@ function responseFields(category: ModelCategory, kind: ProviderKind): string[] {
       return ['text'];
     case 'chat':
     case 'reasoning':
-      return kind === 'anthropic'
-        ? ['content[].text', 'usage.input_tokens', 'usage.output_tokens']
-        : [
-            'choices[].message.content',
-            'choices[].text',
-            'usage.prompt_tokens',
-            'usage.completion_tokens',
-          ];
+      if (kind === 'anthropic') {
+        return ['content[].text', 'usage.input_tokens', 'usage.output_tokens'];
+      }
+      if (kind === 'openai-responses') {
+        return ['output[].content[].text', 'usage.input_tokens', 'usage.output_tokens'];
+      }
+      return [
+        'choices[].message.content',
+        'choices[].text',
+        'usage.prompt_tokens',
+        'usage.completion_tokens',
+      ];
     default:
       return ['choices[].message.content', 'content[].text'];
   }
@@ -585,7 +691,8 @@ export interface ModelTypeSummary {
 
 /** Lightweight category lookup used to decorate model lists. */
 export function describeModelType(model: string): ModelTypeSummary {
-  const category = inferCategory(model);
+  const catalog = lookupModelCatalog(model)?.entry ?? null;
+  const category = inferCategory(model, catalog);
   return { category, label: CATEGORY_LABELS[category] };
 }
 
@@ -613,7 +720,12 @@ function mergeReasoning(metadata: MetadataReasoning, inferred: ModelReasoning): 
     kind,
     levels,
     parameter: metadata.parameter ?? inferred.parameter,
-    source: metadata.levels.length > 0 ? 'metadata' : levels.length > 0 ? 'inferred' : 'metadata',
+    source:
+      metadata.levels.length > 0
+        ? 'metadata'
+        : inferred.levels.length > 0
+          ? inferred.source
+          : 'metadata',
   };
 }
 
@@ -624,17 +736,22 @@ export function identifyModel(input: {
 }): ModelProfile {
   const { model, kind } = input;
   const metadata = input.metadata ?? null;
-  const category = inferCategory(model);
+  const catalogMatch = lookupModelCatalog(model);
+  const catalog = catalogMatch?.entry ?? null;
+  const category = inferCategory(model, catalog);
   const path = interfacePath(category, kind);
 
   const metadataCaps = readMetadataCapabilities(metadata);
-  const inferredCaps = inferCapabilities(model, category);
+  const metadataJson = readMetadataJson(metadata);
+  const inferredCaps = inferCapabilities(model, category, catalog);
   const capabilities: ModelCapabilities = {
+    chat: inferredCaps.chat,
     text: metadataCaps.text ?? inferredCaps.text,
     image: metadataCaps.image ?? inferredCaps.image,
     audio: metadataCaps.audio ?? inferredCaps.audio,
     video: metadataCaps.video ?? inferredCaps.video,
-    source: metadataCaps.found ? 'metadata' : 'inferred',
+    json: metadataJson.found ? (metadataJson.value ?? null) : inferredCaps.json,
+    source: metadataCaps.found || metadataJson.found ? 'metadata' : catalog ? 'catalog' : 'inferred',
   };
 
   const limitsObject = asRecord(metadata?.limits);
@@ -650,13 +767,21 @@ export function identifyModel(input: {
   const inputLimits = readNumber(limitsObject ?? null, ['max_input_tokens', 'context_window']);
 
   const knowledge = MODEL_KNOWLEDGE.find((entry) => entry.test.test(model));
+  const catalogInput = catalog?.limits.maxInputTokens ?? null;
+  const catalogOutput = catalog?.limits.maxOutputTokens ?? null;
+  const catalogContext = catalog?.limits.contextWindow ?? null;
 
   const maxInputTokens =
-    inputMeta.value ?? inputLimits.value ?? contextMeta.value ?? knowledge?.input ?? null;
+    inputMeta.value ?? inputLimits.value ?? contextMeta.value ?? catalogInput ?? knowledge?.input ?? null;
   const maxOutputTokens =
-    outputMeta.value ?? outputTop.value ?? outputLimits.value ?? knowledge?.output ?? null;
+    outputMeta.value ?? outputTop.value ?? outputLimits.value ?? catalogOutput ?? knowledge?.output ?? null;
   const contextWindow =
-    contextMeta.value ?? inputMeta.value ?? inputLimits.value ?? knowledge?.input ?? null;
+    contextMeta.value ??
+    inputMeta.value ??
+    inputLimits.value ??
+    catalogContext ??
+    knowledge?.input ??
+    null;
 
   const limits: ModelLimits = {
     maxInputTokens,
@@ -666,28 +791,38 @@ export function identifyModel(input: {
       maxInput:
         inputMeta.present || inputLimits.present || contextMeta.present
           ? 'metadata'
-          : knowledge?.input
-            ? 'inferred'
-            : 'unknown',
+          : catalogInput !== null
+            ? 'catalog'
+            : knowledge?.input
+              ? 'inferred'
+              : 'unknown',
       maxOutput:
         outputMeta.present || outputTop.present || outputLimits.present
           ? 'metadata'
-          : knowledge?.output
-            ? 'inferred'
-            : 'unknown',
+          : catalogOutput !== null
+            ? 'catalog'
+            : knowledge?.output
+              ? 'inferred'
+              : 'unknown',
       context:
         contextMeta.present || inputMeta.present || inputLimits.present
           ? 'metadata'
-          : knowledge?.input
-            ? 'inferred'
-            : 'unknown',
+          : catalogContext !== null
+            ? 'catalog'
+            : knowledge?.input
+              ? 'inferred'
+              : 'unknown',
     },
   };
 
   const reasoning = mergeReasoning(
     readMetadataReasoning(metadata),
-    inferReasoning(model, category),
+    inferReasoning(model, category, catalog),
   );
+  // The Responses API nests reasoning controls under `reasoning.effort`.
+  if (kind === 'openai-responses' && reasoning.parameter === 'reasoning_effort') {
+    reasoning.parameter = 'reasoning.effort';
+  }
 
   const notes: string[] = [];
   if (metadata) {
@@ -695,9 +830,24 @@ export function identifyModel(input: {
   } else {
     notes.push('未能在上游 /models 响应中匹配到该模型，以下信息仅由模型名称推断。');
   }
-  notes.push('模型类型由名称与协议规则推断；多模态能力与 Token 限制优先取自上游元数据。');
+  notes.push(
+    '模型类型由名称与协议规则推断；能力与 Token 限制按「上游元数据 > 内置能力目录 > 名称规则」取值。',
+  );
+  if (catalogMatch) {
+    const matchLabel =
+      catalogMatch.matchKind === 'canonical'
+        ? '标准名称'
+        : catalogMatch.matchKind === 'alias'
+          ? '别名'
+          : '名称模式';
+    notes.push(
+      `命中内置能力目录「${catalogMatch.entry.id}」（${catalogMatch.entry.vendor} · ${catalogMatch.entry.family}，匹配方式：${matchLabel}）。`,
+    );
+  }
   if (capabilities.source === 'inferred') {
     notes.push('文本 / 图片 / 音频 / 视频支持情况根据模型名称推断，可能不完全准确。');
+  } else if (capabilities.source === 'catalog') {
+    notes.push('文本 / 图片 / 音频 / 视频能力来自内置能力目录的参考值。');
   }
   if (
     limits.sources.maxInput === 'inferred' ||
@@ -707,6 +857,13 @@ export function identifyModel(input: {
     notes.push('最大输入 / 输出与上下文窗口包含按常见规格推断的参考值，实际限制以服务商为准。');
   }
   if (
+    limits.sources.maxInput === 'catalog' ||
+    limits.sources.maxOutput === 'catalog' ||
+    limits.sources.context === 'catalog'
+  ) {
+    notes.push('部分 Token 限制来自内置能力目录，网关或服务商可能提供不同的上下文长度。');
+  }
+  if (
     limits.sources.maxInput === 'unknown' &&
     limits.sources.maxOutput === 'unknown' &&
     limits.sources.context === 'unknown'
@@ -714,8 +871,14 @@ export function identifyModel(input: {
     notes.push('未能确定 Token 限制：上游元数据未提供，且模型名称未匹配到常见规格。');
   }
   if (reasoning.kind === 'levels' && reasoning.levels.length > 0) {
+    const sourceLabel =
+      reasoning.source === 'metadata'
+        ? '，来自上游元数据'
+        : reasoning.source === 'catalog'
+          ? '，来自内置能力目录'
+          : '，按模型名称推断';
     notes.push(
-      `思考级别：${reasoning.levels.join(' / ')}（参数 ${reasoning.parameter ?? 'reasoning_effort'}）${reasoning.source === 'metadata' ? '，来自上游元数据' : '，按模型名称推断'}。`,
+      `思考级别：${reasoning.levels.join(' / ')}（参数 ${reasoning.parameter ?? 'reasoning_effort'}）${sourceLabel}。`,
     );
   } else if (reasoning.kind === 'toggle') {
     notes.push(
@@ -741,8 +904,17 @@ export function identifyModel(input: {
   if (category === 'reasoning') {
     notes.push('部分推理模型不接受 temperature / top_p 等采样参数。');
   }
-  if (supportsVision(model) && CHAT_CATEGORIES.includes(category)) {
-    notes.push('模型名称命中多模态规则，推断支持图像输入。');
+  if (capabilities.json === true && CHAT_CATEGORIES.includes(category)) {
+    notes.push('支持原生 JSON 模式（response_format / json_object）。');
+  } else if (capabilities.json === false && CHAT_CATEGORIES.includes(category)) {
+    notes.push('未标记原生 JSON 模式；如需 JSON 输出，请用提示词或工具调用约束。');
+  }
+  if (capabilities.image && CHAT_CATEGORIES.includes(category)) {
+    notes.push(
+      catalog?.vision
+        ? '内置能力目录标记该模型支持图片输入。'
+        : '模型名称命中多模态规则，推断支持图像输入。',
+    );
   }
 
   return {
@@ -750,12 +922,22 @@ export function identifyModel(input: {
     categoryLabel: CATEGORY_LABELS[category],
     interfacePath: path,
     contentTypes: contentTypesFromCapabilities(capabilities),
-    optionalParams: optionalParams(category),
+    optionalParams: optionalParams(category, kind),
     capabilities,
     limits,
     reasoning,
     responseFields: responseFields(category, kind),
     metadataProvided: Boolean(metadata),
+    catalog: catalogMatch
+      ? {
+          id: catalogMatch.entry.id,
+          vendor: catalogMatch.entry.vendor,
+          family: catalogMatch.entry.family,
+          matchedName: catalogMatch.matchedName,
+          matchKind: catalogMatch.matchKind,
+        }
+      : null,
+    configNotes: catalog?.config ?? [],
     notes,
   };
 }

@@ -8,6 +8,7 @@ import {
   testRerank,
   type TestOutcome,
 } from '../llm/client.js';
+import { listModelCatalog, lookupModelCatalog } from '../models/catalog.js';
 import {
   describeModelType,
   identifyModel,
@@ -429,6 +430,30 @@ export async function registerApiRoutes(
     service: 'models-monitor',
     uptimeSeconds: Math.round(process.uptime()),
   }));
+
+  // Built-in capability catalog: no query returns every entry, `q` resolves a
+  // provider model ID to its canonical catalog entry (same lookup used by
+  // model identification).
+  app.get<{ Querystring: { q?: string } }>('/api/model-catalog', async (request) => {
+    const query = typeof request.query.q === 'string' ? request.query.q.trim() : '';
+    if (!query) {
+      const entries = listModelCatalog();
+      return { total: entries.length, entries, match: null };
+    }
+
+    const resolved = lookupModelCatalog(query);
+    return {
+      total: resolved ? 1 : 0,
+      entries: resolved ? [resolved.entry] : [],
+      match: resolved
+        ? {
+            id: resolved.entry.id,
+            matchedName: resolved.matchedName,
+            matchKind: resolved.matchKind,
+          }
+        : null,
+    };
+  });
 
   app.get('/api/providers', async () => ({
     providers: store.list().map(toPublic),
