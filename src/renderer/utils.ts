@@ -1,10 +1,23 @@
-import type { LimitSource, ModelReasoning, TestRecord } from './types';
+import type {
+  DeepProbeResult,
+  LimitSource,
+  ModelCapabilities,
+  ModelCatalogRef,
+  ModelReasoning,
+  ProviderKind,
+  TestRecord,
+} from './types';
 
 export const DEFAULT_PROMPT = '连通性测试：请只回复 OK。';
 export const HISTORY_PAGE_SIZE = 20;
 
-export const PRESETS: Array<{ label: string; kind: 'openai' | 'anthropic'; baseUrl: string }> = [
-  { label: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1' },
+export const PRESETS: Array<{ label: string; kind: ProviderKind; baseUrl: string }> = [
+  {
+    label: 'OpenAI · Chat Completions',
+    kind: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+  },
+  { label: 'OpenAI · Responses', kind: 'openai-responses', baseUrl: 'https://api.openai.com/v1' },
   { label: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1' },
   { label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1' },
   {
@@ -114,10 +127,36 @@ export function formatTokens(value: number | null): string {
   return `${value} tokens`;
 }
 
+export function providerKindLabel(kind: ProviderKind): string {
+  if (kind === 'anthropic') return 'Anthropic';
+  if (kind === 'openai-responses') return 'OpenAI Responses';
+  return 'OpenAI 兼容';
+}
+
 export function limitSourceLabel(source: LimitSource): string {
   if (source === 'metadata') return '上游元数据';
+  if (source === 'catalog') return '内置目录';
   if (source === 'inferred') return '推断参考值';
   return '未知';
+}
+
+export function capabilitySourceLabel(source: ModelCapabilities['source']): string {
+  if (source === 'metadata') return '上游元数据';
+  if (source === 'catalog') return '内置能力目录';
+  return '模型名称推断';
+}
+
+export function catalogMatchLabel(matchKind: ModelCatalogRef['matchKind']): string {
+  if (matchKind === 'canonical') return '标准名称';
+  if (matchKind === 'alias') return '别名';
+  return '名称模式';
+}
+
+export function probeStatus(probe: DeepProbeResult): { label: string; className: string } {
+  if (probe.skipped) return { label: '跳过', className: 'muted' };
+  if (probe.supported === true) return { label: '支持', className: 'ok' };
+  if (probe.supported === false) return { label: '不支持', className: 'fail' };
+  return { label: '未确定', className: 'warn' };
 }
 
 export function reasoningLabel(reasoning: ModelReasoning): string {

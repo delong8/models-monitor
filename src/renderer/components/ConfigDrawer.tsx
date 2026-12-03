@@ -110,7 +110,8 @@ export function ConfigDrawer(props: ConfigDrawerProps) {
                   value={kind}
                   onChange={(event) => setKind(event.target.value as ProviderKind)}
                 >
-                  <option value="openai">OpenAI 兼容 · /chat/completions</option>
+                  <option value="openai">OpenAI · /chat/completions</option>
+                  <option value="openai-responses">OpenAI · /responses</option>
                   <option value="anthropic">Anthropic · /messages</option>
                 </select>
               </label>

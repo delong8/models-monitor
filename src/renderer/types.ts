@@ -1,4 +1,4 @@
-export type ProviderKind = 'openai' | 'anthropic';
+export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic';
 
 export type RequestType = 'chat' | 'model-list' | 'embedding' | 'rerank' | 'probe';
 
@@ -170,14 +170,16 @@ export interface ModelParam {
   note: string;
 }
 
-export type LimitSource = 'metadata' | 'inferred' | 'unknown';
+export type LimitSource = 'metadata' | 'catalog' | 'inferred' | 'unknown';
 
 export interface ModelCapabilities {
+  chat: boolean;
   text: boolean;
   image: boolean;
   audio: boolean;
   video: boolean;
-  source: 'metadata' | 'inferred';
+  json: boolean | null;
+  source: 'metadata' | 'catalog' | 'inferred';
 }
 
 export interface ModelLimits {
@@ -212,7 +214,17 @@ export interface ModelProfile {
   reasoning: ModelReasoning;
   responseFields: string[];
   metadataProvided: boolean;
+  catalog: ModelCatalogRef | null;
+  configNotes: string[];
   notes: string[];
+}
+
+export interface ModelCatalogRef {
+  id: string;
+  vendor: string;
+  family: string;
+  matchedName: string;
+  matchKind: 'canonical' | 'alias' | 'pattern';
 }
 
 export interface ModelTypeSummary {
@@ -288,5 +300,11 @@ export interface DeepProbeResult {
 export interface DeepInfoResponse {
   model: string;
   providerName: string;
+  probes: DeepProbeResult[];
+}
+
+/** Latest deep-identification run for one model in the current session. */
+export interface DeepProbeRun {
+  testedAt: string;
   probes: DeepProbeResult[];
 }

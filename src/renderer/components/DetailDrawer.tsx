@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { TestRecord } from '../types';
-import { buildCurl, copyText, formatTime, prettyJson } from '../utils';
+import { buildCurl, copyText, formatTime, prettyJson, providerKindLabel } from '../utils';
 
 interface DetailDrawerProps {
   record: TestRecord;
@@ -205,7 +205,7 @@ function StructuredView({ record }: { record: TestRecord }) {
             <dl className="detail-grid">
               <dt>方法 · 协议</dt>
               <dd>
-                {request.method} · {request.kind === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'}
+                {request.method} · {providerKindLabel(request.kind)}
               </dd>
               <dt>URL</dt>
               <dd>{request.url}</dd>

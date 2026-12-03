@@ -15,6 +15,26 @@ function replyText(prompt) {
   return `OK（mock provider 已响应：${preview}）`;
 }
 
+function responsesPayload(model, text) {
+  return {
+    id: 'resp_mock',
+    object: 'response',
+    created_at: 1_700_000_000,
+    status: 'completed',
+    model,
+    output: [
+      {
+        id: 'msg_mock',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text, annotations: [] }],
+      },
+    ],
+    usage: { input_tokens: 9, output_tokens: 12, total_tokens: 21 },
+  };
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
@@ -43,11 +63,12 @@ const server = createServer(async (req, res) => {
   }
 
   const isChat = req.method === 'POST' && url.pathname.endsWith('/chat/completions');
+  const isResponses = req.method === 'POST' && url.pathname.endsWith('/responses');
   const isMessages = req.method === 'POST' && url.pathname.endsWith('/messages');
   const isEmbeddings = req.method === 'POST' && url.pathname.endsWith('/embeddings');
   const isRerank = req.method === 'POST' && url.pathname.endsWith('/rerank');
   const isModels = req.method === 'GET' && url.pathname.endsWith('/models');
-  if (!isChat && !isMessages && !isEmbeddings && !isRerank && !isModels) {
+  if (!isChat && !isResponses && !isMessages && !isEmbeddings && !isRerank && !isModels) {
     return send(404, { error: { message: `mock 未实现：${req.method} ${url.pathname}` } });
   }
 
@@ -78,11 +99,29 @@ const server = createServer(async (req, res) => {
 
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   const firstContent = messages[0]?.content;
+
+  const responseInput = body?.input;
+  const responseParts = Array.isArray(responseInput)
+    ? responseInput.flatMap((item) => (Array.isArray(item?.content) ? item.content : []))
+    : [];
+  const responsePrompt =
+    typeof responseInput === 'string'
+      ? responseInput
+      : responseParts
+          .filter((part) => typeof part?.text === 'string')
+          .map((part) => part.text)
+          .join(' ');
+  const responseImage = responseParts.some((part) => part?.type === 'input_image');
+
   const isImageInput =
-    Array.isArray(firstContent) &&
-    firstContent.some((part) => part?.type === 'image_url' || part?.type === 'image');
-  const wantsJson = body?.response_format?.type === 'json_object';
-  const prompt = typeof firstContent === 'string' ? firstContent : '';
+    responseImage ||
+    (Array.isArray(firstContent) &&
+      firstContent.some((part) => part?.type === 'image_url' || part?.type === 'image'));
+  const wantsJson =
+    body?.response_format?.type === 'json_object' ||
+    body?.text?.format?.type === 'json_object' ||
+    body?.text?.format?.type === 'json_schema';
+  const prompt = typeof firstContent === 'string' ? firstContent : isResponses ? responsePrompt : '';
   const contentText = isImageInput
     ? '红色'
     : wantsJson
@@ -98,6 +137,18 @@ const server = createServer(async (req, res) => {
           index: 0,
           delta: { type: 'text_delta', text: contentText },
         },
+      ]);
+    }
+    if (isResponses) {
+      return sendStream([
+        {
+          type: 'response.output_text.delta',
+          item_id: 'msg_mock',
+          output_index: 0,
+          content_index: 0,
+          delta: contentText,
+        },
+        { type: 'response.completed', response: responsesPayload(model, contentText) },
       ]);
     }
     return sendStream([
@@ -140,6 +191,10 @@ const server = createServer(async (req, res) => {
       stop_reason: 'end_turn',
       usage: { input_tokens: 9, output_tokens: 12 },
     });
+  }
+
+  if (isResponses) {
+    return send(200, responsesPayload(model, contentText));
   }
 
   return send(200, {

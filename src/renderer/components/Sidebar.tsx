@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { McpServerConfig, PublicProvider } from '../types';
-import { formatRelative } from '../utils';
+import { formatRelative, providerKindLabel } from '../utils';
 
 type SidebarTab = 'providers' | 'mcp';
 
@@ -172,7 +172,7 @@ export function Sidebar(props: SidebarProps) {
                 const checking =
                   props.checkingId === provider.id || props.testingId === provider.id;
                 const check = provider.lastCheck;
-                const protocol = provider.kind === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容';
+                const protocol = providerKindLabel(provider.kind);
 
                 return (
                   <li

@@ -1,4 +1,4 @@
-export type ProviderKind = 'openai' | 'anthropic';
+export type ProviderKind = 'openai' | 'openai-responses' | 'anthropic';
 
 export interface TokenUsage {
   inputTokens?: number;

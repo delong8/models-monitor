@@ -53,7 +53,12 @@ interface PreparedRequest {
 
 export function endpointUrl(kind: ProviderKind, baseUrl: string): string {
   const base = baseUrl.trim().replace(/\/+$/, '');
-  const suffix = kind === 'anthropic' ? '/messages' : '/chat/completions';
+  const suffix =
+    kind === 'anthropic'
+      ? '/messages'
+      : kind === 'openai-responses'
+        ? '/responses'
+        : '/chat/completions';
   // Tolerate users pasting the full endpoint instead of the API root.
   return base.endsWith(suffix) ? base : `${base}${suffix}`;
 }
@@ -117,6 +122,18 @@ function prepareRequest(
     };
   }
 
+  if (config.kind === 'openai-responses') {
+    return {
+      url: endpointUrl(config.kind, config.baseUrl),
+      headers,
+      body: {
+        model: config.model,
+        input: prompt,
+        max_output_tokens: maxTokens,
+      },
+    };
+  }
+
   return {
     url: endpointUrl(config.kind, config.baseUrl),
     headers,
@@ -150,6 +167,27 @@ function extractReply(kind: ProviderKind, payload: unknown): string | undefined 
     return text || undefined;
   }
 
+  if (kind === 'openai-responses') {
+    const output = data.output;
+    if (Array.isArray(output)) {
+      const text = output
+        .map((item) => asRecord(item))
+        .filter((item): item is Record<string, unknown> => !!item && item.type === 'message')
+        .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+        .map((part) => asRecord(part))
+        .filter(
+          (part): part is Record<string, unknown> =>
+            !!part && (part.type === 'output_text' || part.type === 'text'),
+        )
+        .map((part) => (typeof part.text === 'string' ? part.text : ''))
+        .join('')
+        .trim();
+      if (text) return text;
+    }
+    if (typeof data.output_text === 'string') return data.output_text.trim() || undefined;
+    return undefined;
+  }
+
   const choices = data.choices;
   if (!Array.isArray(choices)) return undefined;
   const first = asRecord(choices[0]);
@@ -168,13 +206,17 @@ function extractReply(kind: ProviderKind, payload: unknown): string | undefined 
   return undefined;
 }
 
-function extractUsage(kind: ProviderKind, payload: unknown): TokenUsage | undefined {  const usage = asRecord(asRecord(payload)?.usage);
+function extractUsage(kind: ProviderKind, payload: unknown): TokenUsage | undefined {
+  const usage = asRecord(asRecord(payload)?.usage);
   if (!usage) return undefined;
 
-  const inputTokens =
-    kind === 'anthropic' ? usage.input_tokens : usage.prompt_tokens;
-  const outputTokens =
-    kind === 'anthropic' ? usage.output_tokens : usage.completion_tokens;
+  const responsesLike = kind === 'anthropic' || kind === 'openai-responses';
+  const inputTokens = responsesLike
+    ? (usage.input_tokens ?? usage.prompt_tokens)
+    : usage.prompt_tokens;
+  const outputTokens = responsesLike
+    ? (usage.output_tokens ?? usage.completion_tokens)
+    : usage.completion_tokens;
 
   if (typeof inputTokens !== 'number' && typeof outputTokens !== 'number') {
     return undefined;

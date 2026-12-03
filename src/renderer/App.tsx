@@ -785,9 +785,10 @@ export function App() {
     }
 
     const probeCount = selectedProvider.kind === 'anthropic' ? 4 : 6;
+    const maxProbeTokens = selectedProvider.kind === 'openai-responses' ? 64 : 16;
     if (
       !window.confirm(
-        `深度识别会向该模型发送约 ${probeCount} 个短探测请求（每个输出不超过 16 tokens），可能产生少量费用。继续？`,
+        `深度识别会向该模型发送约 ${probeCount} 个短探测请求（每个输出不超过 ${maxProbeTokens} tokens），可能产生少量费用。继续？`,
       )
     ) {
       return;

@@ -191,8 +191,91 @@ function anthropicProbes(model: string): ProbeDefinition[] {
   ];
 }
 
+function responsesProbes(model: string): ProbeDefinition[] {
+  return [
+    {
+      id: 'baseline',
+      label: '文本对话',
+      body: {
+        model,
+        input: '只回复 OK',
+        max_output_tokens: 32,
+      },
+    },
+    {
+      id: 'json',
+      label: 'JSON 模式',
+      body: {
+        model,
+        input: '只输出 JSON：{"ok":true}',
+        max_output_tokens: 64,
+        text: { format: { type: 'json_object' } },
+      },
+    },
+    {
+      id: 'tools',
+      label: '工具调用',
+      body: {
+        model,
+        input: '请调用 ping 工具',
+        max_output_tokens: 64,
+        tools: [
+          {
+            type: 'function',
+            name: 'ping',
+            description: '连通性探测工具',
+            parameters: { type: 'object', properties: {}, additionalProperties: false },
+          },
+        ],
+      },
+    },
+    {
+      id: 'image',
+      label: '图片输入',
+      body: {
+        model,
+        max_output_tokens: 32,
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: IMAGE_PROMPT },
+              {
+                type: 'input_image',
+                image_url: `data:image/png;base64,${TINY_PNG}`,
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      id: 'stream',
+      label: '流式输出',
+      body: {
+        model,
+        input: '只回复 OK',
+        max_output_tokens: 32,
+        stream: true,
+      },
+    },
+    {
+      id: 'reasoning',
+      label: '推理参数',
+      body: {
+        model,
+        input: '只回复 OK',
+        max_output_tokens: 64,
+        reasoning: { effort: 'low' },
+      },
+    },
+  ];
+}
+
 export function buildProbes(kind: ProviderKind, model: string): ProbeDefinition[] {
-  return kind === 'anthropic' ? anthropicProbes(model) : openaiProbes(model);
+  if (kind === 'anthropic') return anthropicProbes(model);
+  if (kind === 'openai-responses') return responsesProbes(model);
+  return openaiProbes(model);
 }
 
 export function interpretProbe(

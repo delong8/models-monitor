@@ -97,7 +97,7 @@ interface DeepProbeBody extends ConnectionBody {
 
 const providerProperties = {
   name: { type: 'string' },
-  kind: { type: 'string', enum: ['openai', 'anthropic'] },
+  kind: { type: 'string', enum: ['openai', 'openai-responses', 'anthropic'] },
   baseUrl: { type: 'string' },
   apiKey: { type: 'string' },
 } as const;
@@ -303,8 +303,10 @@ function parseMcpServerInput(body: McpServerBody): McpServerInput {
 }
 
 function parseKind(value: unknown): ProviderKind {
-  if (value === 'openai' || value === 'anthropic') return value;
-  throw new HttpError(400, 'kind 必须是 "openai" 或 "anthropic"');
+  if (value === 'openai' || value === 'openai-responses' || value === 'anthropic') {
+    return value;
+  }
+  throw new HttpError(400, 'kind 必须是 "openai"、"openai-responses" 或 "anthropic"');
 }
 
 function parseProviderInput(body: ProviderBody, current?: Provider): ProviderInput {
