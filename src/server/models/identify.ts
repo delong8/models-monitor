@@ -1,4 +1,5 @@
 import type { ProviderKind } from '../types.js';
+import { localize, t } from '../i18n.js';
 import { lookupModelCatalog, type ModelCatalogEntry } from './catalog.js';
 
 export type ModelCategory =
@@ -88,15 +89,19 @@ export interface ModelInfo {
   profile: ModelProfile;
 }
 
-const CATEGORY_LABELS: Record<ModelCategory, string> = {
-  chat: '对话模型',
-  reasoning: '推理模型',
-  embedding: '向量模型',
-  rerank: '重排模型',
-  image: '图像生成',
-  audio: '语音模型',
-  unknown: '未知类型',
-};
+const CATEGORY_KEYS = {
+  chat: 'identify.category.chat',
+  reasoning: 'identify.category.reasoning',
+  embedding: 'identify.category.embedding',
+  rerank: 'identify.category.rerank',
+  image: 'identify.category.image',
+  audio: 'identify.category.audio',
+  unknown: 'identify.category.unknown',
+} as const satisfies Record<ModelCategory, string>;
+
+function categoryLabel(category: ModelCategory): string {
+  return t(CATEGORY_KEYS[category]);
+}
 
 const INPUT_KEYS = [
   'max_input_tokens',
@@ -557,11 +562,11 @@ function contentTypesFromCapabilities(
   capabilities: Pick<ModelCapabilities, 'text' | 'image' | 'audio' | 'video'>,
 ): string[] {
   const labels: string[] = [];
-  if (capabilities.text) labels.push('文本');
-  if (capabilities.image) labels.push('图像');
-  if (capabilities.audio) labels.push('音频');
-  if (capabilities.video) labels.push('视频');
-  return labels.length > 0 ? labels : ['未知'];
+  if (capabilities.text) labels.push(t('identify.content.text'));
+  if (capabilities.image) labels.push(t('identify.content.image'));
+  if (capabilities.audio) labels.push(t('identify.content.audio'));
+  if (capabilities.video) labels.push(t('identify.content.video'));
+  return labels.length > 0 ? labels : [t('identify.content.unknown')];
 }
 
 function interfacePath(category: ModelCategory, kind: ProviderKind): string {
@@ -584,71 +589,72 @@ function interfacePath(category: ModelCategory, kind: ProviderKind): string {
 }
 
 function optionalParams(category: ModelCategory, kind: ProviderKind): ModelParam[] {
+  const param = (name: string, note: string): ModelParam => ({ name, note: localize(note) });
   if (kind === 'openai-responses' && (category === 'chat' || category === 'reasoning')) {
     return [
-      { name: 'input', note: '对话输入（字符串或消息数组）' },
-      { name: 'max_output_tokens', note: '最大输出 token 数（含推理 token）' },
-      { name: 'stream', note: '流式返回（SSE 事件）' },
-      { name: 'text.format', note: 'JSON 模式 / 结构化输出' },
-      { name: 'reasoning.effort', note: '推理强度（部分模型支持）' },
-      { name: 'tools', note: '函数工具调用' },
-      { name: 'store', note: '是否在服务端保存响应，默认 true' },
+      param('input', '对话输入（字符串或消息数组）'),
+      param('max_output_tokens', '最大输出 token 数（含推理 token）'),
+      param('stream', '流式返回（SSE 事件）'),
+      param('text.format', 'JSON 模式 / 结构化输出'),
+      param('reasoning.effort', '推理强度（部分模型支持）'),
+      param('tools', '函数工具调用'),
+      param('store', '是否在服务端保存响应，默认 true'),
     ];
   }
 
   switch (category) {
     case 'embedding':
       return [
-        { name: 'input', note: '待向量化的文本或文本数组' },
-        { name: 'encoding_format', note: 'float / base64' },
-        { name: 'dimensions', note: '输出向量维度（部分模型支持）' },
+        param('input', '待向量化的文本或文本数组'),
+        param('encoding_format', 'float / base64'),
+        param('dimensions', '输出向量维度（部分模型支持）'),
       ];
     case 'rerank':
       return [
-        { name: 'query', note: '检索问题' },
-        { name: 'documents', note: '候选文档列表' },
-        { name: 'top_n', note: '返回数量' },
-        { name: 'return_documents', note: '是否返回原文' },
+        param('query', '检索问题'),
+        param('documents', '候选文档列表'),
+        param('top_n', '返回数量'),
+        param('return_documents', '是否返回原文'),
       ];
     case 'image':
       return [
-        { name: 'prompt', note: '图像描述' },
-        { name: 'size', note: '输出尺寸' },
-        { name: 'n', note: '生成数量' },
-        { name: 'quality', note: '质量档位' },
-        { name: 'response_format', note: 'url / b64_json' },
+        param('prompt', '图像描述'),
+        param('size', '输出尺寸'),
+        param('n', '生成数量'),
+        param('quality', '质量档位'),
+        param('response_format', 'url / b64_json'),
       ];
     case 'audio':
       return [
-        { name: 'file', note: '音频文件' },
-        { name: 'language', note: '语言提示' },
-        { name: 'response_format', note: 'json / text / srt / vtt' },
-        { name: 'temperature', note: '采样温度' },
+        param('file', '音频文件'),
+        param('language', '语言提示'),
+        param('response_format', 'json / text / srt / vtt'),
+        param('temperature', '采样温度'),
       ];
     case 'reasoning':
       return [
-        { name: 'max_tokens', note: '最大输出 token 数' },
-        { name: 'stream', note: '流式返回' },
-        { name: 'stop', note: '停止序列' },
-        { name: 'reasoning_effort', note: '推理强度（部分模型支持）' },
-        { name: 'response_format', note: 'JSON 模式 / 结构化输出（部分模型支持）' },
+        param('max_tokens', '最大输出 token 数'),
+        param('stream', '流式返回'),
+        param('stop', '停止序列'),
+        param('reasoning_effort', '推理强度（部分模型支持）'),
+        param('response_format', 'JSON 模式 / 结构化输出（部分模型支持）'),
       ];
     case 'chat':
       return [
-        { name: 'temperature', note: '采样随机性，通常 0–2' },
-        { name: 'top_p', note: '核采样阈值' },
-        { name: 'max_tokens', note: '最大输出 token 数' },
-        { name: 'stream', note: '流式返回' },
-        { name: 'stop', note: '停止序列' },
-        { name: 'presence_penalty', note: '话题重复惩罚' },
-        { name: 'frequency_penalty', note: '词频重复惩罚' },
-        { name: 'response_format', note: 'JSON 模式 / 结构化输出（部分模型支持）' },
+        param('temperature', '采样随机性，通常 0–2'),
+        param('top_p', '核采样阈值'),
+        param('max_tokens', '最大输出 token 数'),
+        param('stream', '流式返回'),
+        param('stop', '停止序列'),
+        param('presence_penalty', '话题重复惩罚'),
+        param('frequency_penalty', '词频重复惩罚'),
+        param('response_format', 'JSON 模式 / 结构化输出（部分模型支持）'),
       ];
     default:
       return [
-        { name: 'temperature', note: '采样随机性' },
-        { name: 'max_tokens', note: '最大输出 token 数' },
-        { name: 'stream', note: '流式返回' },
+        param('temperature', '采样随机性'),
+        param('max_tokens', '最大输出 token 数'),
+        param('stream', '流式返回'),
       ];
   }
 }
@@ -693,7 +699,7 @@ export interface ModelTypeSummary {
 export function describeModelType(model: string): ModelTypeSummary {
   const catalog = lookupModelCatalog(model)?.entry ?? null;
   const category = inferCategory(model, catalog);
-  return { category, label: CATEGORY_LABELS[category] };
+  return { category, label: categoryLabel(category) };
 }
 
 function mergeReasoning(metadata: MetadataReasoning, inferred: ModelReasoning): ModelReasoning {
@@ -826,100 +832,107 @@ export function identifyModel(input: {
 
   const notes: string[] = [];
   if (metadata) {
-    notes.push('已读取上游 /models 返回的模型元数据，并在下方原样展示。');
+    notes.push(t('identify.metadataRead'));
   } else {
-    notes.push('未能在上游 /models 响应中匹配到该模型，以下信息仅由模型名称推断。');
+    notes.push(t('identify.metadataMissing'));
   }
-  notes.push(
-    '模型类型由名称与协议规则推断；能力与 Token 限制按「上游元数据 > 内置能力目录 > 名称规则」取值。',
-  );
+  notes.push(t('identify.typeInferred'));
   if (catalogMatch) {
     const matchLabel =
       catalogMatch.matchKind === 'canonical'
-        ? '标准名称'
+        ? t('identify.match.canonical')
         : catalogMatch.matchKind === 'alias'
-          ? '别名'
-          : '名称模式';
+          ? t('identify.match.alias')
+          : t('identify.match.pattern');
     notes.push(
-      `命中内置能力目录「${catalogMatch.entry.id}」（${catalogMatch.entry.vendor} · ${catalogMatch.entry.family}，匹配方式：${matchLabel}）。`,
+      t('identify.catalogHit', {
+        id: catalogMatch.entry.id,
+        vendor: localize(catalogMatch.entry.vendor),
+        family: catalogMatch.entry.family,
+        match: matchLabel,
+      }),
     );
   }
   if (capabilities.source === 'inferred') {
-    notes.push('文本 / 图片 / 音频 / 视频支持情况根据模型名称推断，可能不完全准确。');
+    notes.push(t('identify.capInferred'));
   } else if (capabilities.source === 'catalog') {
-    notes.push('文本 / 图片 / 音频 / 视频能力来自内置能力目录的参考值。');
+    notes.push(t('identify.capCatalog'));
   }
   if (
     limits.sources.maxInput === 'inferred' ||
     limits.sources.maxOutput === 'inferred' ||
     limits.sources.context === 'inferred'
   ) {
-    notes.push('最大输入 / 输出与上下文窗口包含按常见规格推断的参考值，实际限制以服务商为准。');
+    notes.push(t('identify.limitsInferred'));
   }
   if (
     limits.sources.maxInput === 'catalog' ||
     limits.sources.maxOutput === 'catalog' ||
     limits.sources.context === 'catalog'
   ) {
-    notes.push('部分 Token 限制来自内置能力目录，网关或服务商可能提供不同的上下文长度。');
+    notes.push(t('identify.limitsCatalog'));
   }
   if (
     limits.sources.maxInput === 'unknown' &&
     limits.sources.maxOutput === 'unknown' &&
     limits.sources.context === 'unknown'
   ) {
-    notes.push('未能确定 Token 限制：上游元数据未提供，且模型名称未匹配到常见规格。');
+    notes.push(t('identify.limitsUnknown'));
   }
   if (reasoning.kind === 'levels' && reasoning.levels.length > 0) {
     const sourceLabel =
       reasoning.source === 'metadata'
-        ? '，来自上游元数据'
+        ? t('identify.reasoningSource.metadata')
         : reasoning.source === 'catalog'
-          ? '，来自内置能力目录'
-          : '，按模型名称推断';
+          ? t('identify.reasoningSource.catalog')
+          : t('identify.reasoningSource.inferred');
     notes.push(
-      `思考级别：${reasoning.levels.join(' / ')}（参数 ${reasoning.parameter ?? 'reasoning_effort'}）${sourceLabel}。`,
+      t('identify.reasoningLevels', {
+        levels: reasoning.levels.join(' / '),
+        parameter: reasoning.parameter ?? 'reasoning_effort',
+        source: sourceLabel,
+      }),
     );
   } else if (reasoning.kind === 'toggle') {
     notes.push(
-      `支持思考开关${reasoning.parameter ? `（${reasoning.parameter}）` : ''}，不是离散级别。`,
+      t('identify.reasoningToggle', {
+        parameter: reasoning.parameter
+          ? t('identify.reasoningParam', { parameter: reasoning.parameter })
+          : '',
+      }),
     );
   } else if (reasoning.kind === 'budget') {
-    notes.push('通过思考预算（tokens）控制推理长度，而不是离散级别。');
+    notes.push(t('identify.reasoningBudget'));
   } else if (reasoning.kind === 'always') {
-    notes.push('该模型固定进行推理，没有可调思考级别。');
+    notes.push(t('identify.reasoningAlways'));
   } else if (reasoning.supported && reasoning.levels.length === 0) {
-    notes.push('上游声明支持推理，但未提供可选思考级别。');
+    notes.push(t('identify.reasoningUnspecified'));
   }
   if (category === 'image') {
-    notes.push('图像生成模型：能力中的“图像”表示可以生成 / 输出图像。');
+    notes.push(t('identify.imageModel'));
   }
   if (category === 'embedding') {
-    notes.push('测试模型会自动使用 /embeddings 接口验证向量输出。');
+    notes.push(t('identify.embeddingTest'));
   } else if (category === 'rerank') {
-    notes.push('测试模型会自动使用 /rerank 接口（不同网关路径可能不同）。');
+    notes.push(t('identify.rerankTest'));
   } else if (category === 'image' || category === 'audio') {
-    notes.push(`当前仅支持对话、向量、重排模型的可用性测试，「${CATEGORY_LABELS[category]}」暂不支持。`);
+    notes.push(t('identify.unsupportedTest', { label: categoryLabel(category) }));
   }
   if (category === 'reasoning') {
-    notes.push('部分推理模型不接受 temperature / top_p 等采样参数。');
+    notes.push(t('identify.reasoningSampling'));
   }
   if (capabilities.json === true && CHAT_CATEGORIES.includes(category)) {
-    notes.push('支持原生 JSON 模式（response_format / json_object）。');
+    notes.push(t('identify.jsonNative'));
   } else if (capabilities.json === false && CHAT_CATEGORIES.includes(category)) {
-    notes.push('未标记原生 JSON 模式；如需 JSON 输出，请用提示词或工具调用约束。');
+    notes.push(t('identify.jsonMissing'));
   }
   if (capabilities.image && CHAT_CATEGORIES.includes(category)) {
-    notes.push(
-      catalog?.vision
-        ? '内置能力目录标记该模型支持图片输入。'
-        : '模型名称命中多模态规则，推断支持图像输入。',
-    );
+    notes.push(catalog?.vision ? t('identify.visionCatalog') : t('identify.visionInferred'));
   }
 
   return {
     category,
-    categoryLabel: CATEGORY_LABELS[category],
+    categoryLabel: categoryLabel(category),
     interfacePath: path,
     contentTypes: contentTypesFromCapabilities(capabilities),
     optionalParams: optionalParams(category, kind),
@@ -937,7 +950,7 @@ export function identifyModel(input: {
           matchKind: catalogMatch.matchKind,
         }
       : null,
-    configNotes: catalog?.config ?? [],
+    configNotes: (catalog?.config ?? []).map(localize),
     notes,
   };
 }

@@ -7,49 +7,66 @@ import type {
   ProviderKind,
   TestRecord,
 } from './types';
+import { currentLocale, translateCurrent } from './i18n';
+import type { MessageKey } from './messages';
 
-export const DEFAULT_PROMPT = '连通性测试：请只回复 OK。';
 export const HISTORY_PAGE_SIZE = 20;
 
-export const PRESETS: Array<{ label: string; kind: ProviderKind; baseUrl: string }> = [
+export function defaultTestPrompt(): string {
+  return translateCurrent('models.defaultPrompt');
+}
+
+export const PRESETS: Array<{ labelKey: MessageKey; kind: ProviderKind; baseUrl: string }> = [
   {
-    label: 'OpenAI · Chat Completions',
+    labelKey: 'preset.openaiChat',
     kind: 'openai',
     baseUrl: 'https://api.openai.com/v1',
   },
-  { label: 'OpenAI · Responses', kind: 'openai-responses', baseUrl: 'https://api.openai.com/v1' },
-  { label: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1' },
-  { label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1' },
   {
-    label: '阿里云百炼',
+    labelKey: 'preset.openaiResponses',
+    kind: 'openai-responses',
+    baseUrl: 'https://api.openai.com/v1',
+  },
+  { labelKey: 'preset.anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1' },
+  { labelKey: 'preset.deepseek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1' },
+  {
+    labelKey: 'preset.alibaba',
     kind: 'openai',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   },
-  { label: '智谱 GLM', kind: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
-  { label: 'Moonshot', kind: 'openai', baseUrl: 'https://api.moonshot.cn/v1' },
-  { label: 'SiliconFlow', kind: 'openai', baseUrl: 'https://api.siliconflow.cn/v1' },
-  { label: 'Ollama 本地', kind: 'openai', baseUrl: 'http://localhost:11434/v1' },
+  { labelKey: 'preset.zhipu', kind: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+  { labelKey: 'preset.moonshot', kind: 'openai', baseUrl: 'https://api.moonshot.cn/v1' },
+  { labelKey: 'preset.siliconflow', kind: 'openai', baseUrl: 'https://api.siliconflow.cn/v1' },
+  { labelKey: 'preset.ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1' },
 ];
 
 export function formatTime(iso?: string): string {
   if (!iso) return '';
-  return new Date(iso).toLocaleString('zh-CN', { hour12: false });
+  return new Date(iso).toLocaleString(currentLocale(), { hour12: false });
 }
 
 export function formatShortTime(iso: string): string {
   const date = new Date(iso);
   const today = new Date().toDateString() === date.toDateString();
   return today
-    ? date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+    ? date.toLocaleTimeString(currentLocale(), {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : date.toLocaleDateString(currentLocale(), { month: '2-digit', day: '2-digit' });
 }
 
 export function formatRelative(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  return new Date(iso).toLocaleDateString('zh-CN');
+  if (diff < 60_000) return translateCurrent('utils.justNow');
+  if (diff < 3_600_000) {
+    return translateCurrent('utils.minutesAgo', { count: Math.floor(diff / 60_000) });
+  }
+  if (diff < 86_400_000) {
+    return translateCurrent('utils.hoursAgo', { count: Math.floor(diff / 3_600_000) });
+  }
+  return new Date(iso).toLocaleDateString(currentLocale());
 }
 
 export function prettyJson(text: string): string {
@@ -83,15 +100,15 @@ export function buildCurl(record: TestRecord): string | null {
 export function requestTypeLabel(record: TestRecord): string {
   switch (record.type) {
     case 'model-list':
-      return '模型发现';
+      return translateCurrent('requestType.modelList');
     case 'embedding':
-      return '向量测试';
+      return translateCurrent('requestType.embedding');
     case 'rerank':
-      return '重排测试';
+      return translateCurrent('requestType.rerank');
     case 'probe':
-      return '能力探测';
+      return translateCurrent('requestType.probe');
     default:
-      return '对话';
+      return translateCurrent('requestType.chat');
   }
 }
 
@@ -118,53 +135,61 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function formatTokens(value: number | null): string {
-  if (value === null) return '未知';
+  if (value === null) return translateCurrent('utils.tokens.unknown');
   if (value >= 1_000_000) {
     const millions = value / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M tokens`;
+    return translateCurrent('utils.tokens.millions', {
+      value: Number.isInteger(millions) ? millions : millions.toFixed(1),
+    });
   }
-  if (value >= 1_000) return `${Math.round(value / 1_000)}K tokens`;
-  return `${value} tokens`;
+  if (value >= 1_000) {
+    return translateCurrent('utils.tokens.thousands', { value: Math.round(value / 1_000) });
+  }
+  return translateCurrent('utils.tokens.plain', { value });
 }
 
 export function providerKindLabel(kind: ProviderKind): string {
-  if (kind === 'anthropic') return 'Anthropic';
-  if (kind === 'openai-responses') return 'OpenAI Responses';
-  return 'OpenAI 兼容';
+  if (kind === 'anthropic') return translateCurrent('utils.providerKind.anthropic');
+  if (kind === 'openai-responses') return translateCurrent('utils.providerKind.responses');
+  return translateCurrent('utils.providerKind.openai');
 }
 
 export function limitSourceLabel(source: LimitSource): string {
-  if (source === 'metadata') return '上游元数据';
-  if (source === 'catalog') return '内置目录';
-  if (source === 'inferred') return '推断参考值';
-  return '未知';
+  if (source === 'metadata') return translateCurrent('utils.limitSource.metadata');
+  if (source === 'catalog') return translateCurrent('utils.limitSource.catalog');
+  if (source === 'inferred') return translateCurrent('utils.limitSource.inferred');
+  return translateCurrent('utils.limitSource.unknown');
 }
 
 export function capabilitySourceLabel(source: ModelCapabilities['source']): string {
-  if (source === 'metadata') return '上游元数据';
-  if (source === 'catalog') return '内置能力目录';
-  return '模型名称推断';
+  if (source === 'metadata') return translateCurrent('utils.capabilitySource.metadata');
+  if (source === 'catalog') return translateCurrent('utils.capabilitySource.catalog');
+  return translateCurrent('utils.capabilitySource.inferred');
 }
 
 export function catalogMatchLabel(matchKind: ModelCatalogRef['matchKind']): string {
-  if (matchKind === 'canonical') return '标准名称';
-  if (matchKind === 'alias') return '别名';
-  return '名称模式';
+  if (matchKind === 'canonical') return translateCurrent('utils.catalogMatch.canonical');
+  if (matchKind === 'alias') return translateCurrent('utils.catalogMatch.alias');
+  return translateCurrent('utils.catalogMatch.pattern');
 }
 
 export function probeStatus(probe: DeepProbeResult): { label: string; className: string } {
-  if (probe.skipped) return { label: '跳过', className: 'muted' };
-  if (probe.supported === true) return { label: '支持', className: 'ok' };
-  if (probe.supported === false) return { label: '不支持', className: 'fail' };
-  return { label: '未确定', className: 'warn' };
+  if (probe.skipped) return { label: translateCurrent('utils.probe.skipped'), className: 'muted' };
+  if (probe.supported === true) {
+    return { label: translateCurrent('utils.probe.supported'), className: 'ok' };
+  }
+  if (probe.supported === false) {
+    return { label: translateCurrent('utils.probe.unsupported'), className: 'fail' };
+  }
+  return { label: translateCurrent('utils.probe.undetermined'), className: 'warn' };
 }
 
 export function reasoningLabel(reasoning: ModelReasoning): string {
-  if (reasoning.kind === 'toggle') return '支持（开关）';
-  if (reasoning.kind === 'budget') return '支持（思考预算）';
-  if (reasoning.kind === 'always') return '固定推理（不可调）';
-  if (reasoning.kind === 'none') return '不支持 / 不适用';
-  if (reasoning.kind === 'unknown') return '未知';
-  if (reasoning.levels.length === 0) return '支持（级别未提供）';
+  if (reasoning.kind === 'toggle') return translateCurrent('utils.reasoning.toggle');
+  if (reasoning.kind === 'budget') return translateCurrent('utils.reasoning.budget');
+  if (reasoning.kind === 'always') return translateCurrent('utils.reasoning.always');
+  if (reasoning.kind === 'none') return translateCurrent('utils.reasoning.none');
+  if (reasoning.kind === 'unknown') return translateCurrent('utils.reasoning.unknown');
+  if (reasoning.levels.length === 0) return translateCurrent('utils.reasoning.levelsMissing');
   return '';
 }

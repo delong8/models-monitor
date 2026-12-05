@@ -19,6 +19,8 @@ import {
   probeStatus,
   reasoningLabel,
 } from '../utils';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../messages';
 
 interface ModelsPanelProps {
   provider: PublicProvider | null;
@@ -53,11 +55,16 @@ interface ModelsPanelProps {
 }
 
 function ResultCard({ result }: { result: TestResult }) {
+  const { t } = useI18n();
   const meta = [
     result.status ? `HTTP ${result.status}` : null,
-    result.model ? `模型 ${result.model}` : null,
-    result.usage?.inputTokens !== undefined ? `输入 ${result.usage.inputTokens} tokens` : null,
-    result.usage?.outputTokens !== undefined ? `输出 ${result.usage.outputTokens} tokens` : null,
+    result.model ? t('models.resultModel', { model: result.model }) : null,
+    result.usage?.inputTokens !== undefined
+      ? t('models.resultInput', { count: result.usage.inputTokens })
+      : null,
+    result.usage?.outputTokens !== undefined
+      ? t('models.resultOutput', { count: result.usage.outputTokens })
+      : null,
   ].filter(Boolean) as string[];
 
   return (
@@ -65,7 +72,7 @@ function ResultCard({ result }: { result: TestResult }) {
       <div className="result-head">
         <span className="result-icon">{result.ok ? '✓' : '✕'}</span>
         <div className="result-title">
-          <strong>{result.ok ? '连通正常' : '连接失败'}</strong>
+          <strong>{result.ok ? t('models.resultOk') : t('models.resultFail')}</strong>
           <span>{formatTime(result.testedAt)}</span>
         </div>
         <span className="latency-chip">{Number(result.latencyMs) || 0} ms</span>
@@ -85,13 +92,14 @@ function ResultCard({ result }: { result: TestResult }) {
 }
 
 function TestingCard() {
+  const { t } = useI18n();
   return (
     <div className="result" id="test-result" aria-live="polite">
       <div className="result-head">
         <span className="spinner" />
         <div className="result-title">
-          <strong>正在请求…</strong>
-          <span>等待上游大模型响应</span>
+          <strong>{t('models.testingCardTitle')}</strong>
+          <span>{t('models.testingCardSub')}</span>
         </div>
       </div>
     </div>
@@ -99,22 +107,23 @@ function TestingCard() {
 }
 
 export function ModelsPanel(props: ModelsPanelProps) {
+  const { t } = useI18n();
   const { provider } = props;
   const selected = props.modelInput.trim();
 
-  let hint = '点击模型即可选中，也可手动输入模型 ID。';
+  let hint = t('models.hintDefault');
   if (props.checking) {
-    hint = '正在获取模型列表…';
+    hint = t('models.hintChecking');
   } else if (props.check && !props.check.ok) {
-    hint = `获取模型列表失败：${props.check.error ?? '未知错误'}（仍可手动输入模型 ID）`;
+    hint = t('models.hintFailed', { error: props.check.error ?? t('common.unknownError') });
   } else if (props.names.length === 0) {
-    hint = '未发现模型，可在下方手动输入模型 ID 后测试。';
+    hint = t('models.hintEmpty');
   }
 
   return (
     <section className="panel models-panel">
       <div className="panel-head">
-        <h2>模型</h2>
+        <h2>{t('models.title')}</h2>
         <span id="model-count" className="badge">
           {provider ? props.names.length : 0}
         </span>
@@ -125,7 +134,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
           disabled={Boolean(props.testingAllModels)}
           onClick={props.onRefresh}
         >
-          获取模型列表
+          {t('models.fetchList')}
         </button>
         <button
           id="btn-test-all-models"
@@ -136,8 +145,11 @@ export function ModelsPanel(props: ModelsPanelProps) {
           onClick={props.onTestAllModels}
         >
           {props.testingAllModels
-            ? `测试中 ${props.testingAllModels.current}/${props.testingAllModels.total}`
-            : '全部测试'}
+            ? t('models.testing', {
+                current: props.testingAllModels.current,
+                total: props.testingAllModels.total,
+              })
+            : t('models.testAll')}
         </button>
         <button
           id="btn-add-model"
@@ -147,11 +159,11 @@ export function ModelsPanel(props: ModelsPanelProps) {
           disabled={Boolean(props.testingAllModels) || props.deepProbing}
           onClick={props.onAddModel}
         >
-          添加模型
+          {t('models.add')}
         </button>
       </div>
       <p id="models-provider" className="panel-sub">
-        {provider ? `${provider.name} · ${provider.baseUrl}` : '未选择 Provider'}
+        {provider ? `${provider.name} · ${provider.baseUrl}` : t('models.notSelected')}
       </p>
 
       {provider ? (
@@ -164,12 +176,12 @@ export function ModelsPanel(props: ModelsPanelProps) {
             <table className="model-table">
               <thead>
                 <tr>
-                  <th>模型</th>
-                  <th>类型</th>
-                  <th>状态</th>
-                  <th>延迟</th>
-                  <th>上次测试</th>
-                  <th className="model-actions-head">操作</th>
+                  <th>{t('models.colModel')}</th>
+                  <th>{t('models.colType')}</th>
+                  <th>{t('models.colStatus')}</th>
+                  <th>{t('models.colLatency')}</th>
+                  <th>{t('models.colLastTest')}</th>
+                  <th className="model-actions-head">{t('models.colActions')}</th>
                 </tr>
               </thead>
               <tbody id="model-list">
@@ -177,12 +189,12 @@ export function ModelsPanel(props: ModelsPanelProps) {
                   const model = props.savedModels.get(name);
                   const lastTest = model?.lastTest;
                   const statusLabel = !model
-                    ? '未记录'
+                    ? t('models.statusUnrecorded')
                     : lastTest
                       ? lastTest.ok
-                        ? '正常'
-                        : '失败'
-                      : '未测试';
+                        ? t('models.statusOk')
+                        : t('models.statusFail')
+                      : t('models.statusUntested');
                   const statusClass = lastTest ? (lastTest.ok ? 'ok' : 'fail') : 'muted';
                   const typeLabel = props.modelTypes[name]?.label ?? '—';
                   const profile = props.modelProfiles[name];
@@ -209,7 +221,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
                             className="row-toggle"
                             type="button"
                             aria-expanded={expanded}
-                            aria-label={expanded ? '收起详情' : '展开详情'}
+                            aria-label={expanded ? t('models.collapse') : t('models.expand')}
                             onClick={(event) => {
                               event.stopPropagation();
                               props.onToggleExpand(name);
@@ -241,7 +253,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
                               props.onTestModel(name);
                             }}
                           >
-                            测试
+                            {t('models.test')}
                           </button>
                           <button
                             className="link-btn"
@@ -254,13 +266,13 @@ export function ModelsPanel(props: ModelsPanelProps) {
                               props.onDeepIdentifyModel(name);
                             }}
                           >
-                            深度识别
+                            {t('models.deepIdentify')}
                           </button>
                           {model ? (
                             <button
                               className="link-btn danger"
                               type="button"
-                              title="移除模型记录"
+                              title={t('models.removeTitle')}
                               disabled={Boolean(props.testingAllModels)}
                               onClick={(event) => {
                                 event.stopPropagation();
@@ -292,7 +304,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
               id="f-model"
               type="text"
               value={props.modelInput}
-              placeholder="选择上方模型，或手动输入模型 ID"
+              placeholder={t('models.placeholder')}
               spellCheck={false}
               autoComplete="off"
               onChange={(event) => props.onModelInput(event.target.value)}
@@ -304,7 +316,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
               disabled={props.testing || Boolean(props.testingAllModels)}
               onClick={() => props.onTestModel()}
             >
-              {props.testing ? '测试中…' : '测试模型'}
+              {props.testing ? t('models.testingButton') : t('models.testModel')}
             </button>
             <button
               id="btn-identify"
@@ -313,15 +325,15 @@ export function ModelsPanel(props: ModelsPanelProps) {
               disabled={props.identifying || Boolean(props.testingAllModels)}
               onClick={() => props.onIdentifyModel()}
             >
-              {props.identifying ? '识别中…' : '模型识别'}
+              {props.identifying ? t('models.identifying') : t('models.identify')}
             </button>
           </div>
 
           <details className="advanced">
-            <summary>测试参数</summary>
+            <summary>{t('models.params')}</summary>
             <div className="grid-2">
               <label className="field">
-                <span className="label">提示词</span>
+                <span className="label">{t('models.prompt')}</span>
                 <input
                   id="f-prompt"
                   type="text"
@@ -330,7 +342,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
                 />
               </label>
               <label className="field">
-                <span className="label">超时（毫秒）</span>
+                <span className="label">{t('models.timeout')}</span>
                 <input
                   id="f-timeout"
                   type="number"
@@ -354,7 +366,7 @@ export function ModelsPanel(props: ModelsPanelProps) {
         </div>
       ) : (
         <div id="models-empty" className="empty-state">
-          <p>选择左侧 Provider 查看其模型。</p>
+          <p>{t('models.chooseProvider')}</p>
         </div>
       )}
     </section>
@@ -363,13 +375,13 @@ export function ModelsPanel(props: ModelsPanelProps) {
 
 type CapabilityKey = 'chat' | 'json' | 'image' | 'text' | 'audio' | 'video';
 
-const CAPABILITIES: Array<{ key: CapabilityKey; label: string }> = [
-  { key: 'chat', label: '对话' },
-  { key: 'json', label: 'JSON' },
-  { key: 'image', label: '图片' },
-  { key: 'text', label: '文本' },
-  { key: 'audio', label: '音频' },
-  { key: 'video', label: '视频' },
+const CAPABILITIES: Array<{ key: CapabilityKey; labelKey: MessageKey }> = [
+  { key: 'chat', labelKey: 'models.capability.chat' },
+  { key: 'json', labelKey: 'models.capability.json' },
+  { key: 'image', labelKey: 'models.capability.image' },
+  { key: 'text', labelKey: 'models.capability.text' },
+  { key: 'audio', labelKey: 'models.capability.audio' },
+  { key: 'video', labelKey: 'models.capability.video' },
 ];
 
 function capMini(value: boolean | null): { icon: string; className: string } {
@@ -379,7 +391,8 @@ function capMini(value: boolean | null): { icon: string; className: string } {
 }
 
 function LimitMini({ value, source }: { value: number | null; source: LimitSource }) {
-  if (value === null) return <span>未知</span>;
+  const { t } = useI18n();
+  if (value === null) return <span>{t('common.unknown')}</span>;
   return (
     <span>
       {formatTokens(value)}
@@ -388,39 +401,40 @@ function LimitMini({ value, source }: { value: number | null; source: LimitSourc
   );
 }
 
-const DEEP_CAPABILITIES: Array<{ id: ProbeId; label: string }> = [
-  { id: 'baseline', label: '对话' },
-  { id: 'json', label: 'JSON' },
-  { id: 'image', label: '图片' },
-  { id: 'tools', label: '工具' },
-  { id: 'stream', label: '流式' },
-  { id: 'reasoning', label: '推理' },
+const DEEP_CAPABILITIES: Array<{ id: ProbeId; labelKey: MessageKey }> = [
+  { id: 'baseline', labelKey: 'models.deepCapability.baseline' },
+  { id: 'json', labelKey: 'models.deepCapability.json' },
+  { id: 'image', labelKey: 'models.deepCapability.image' },
+  { id: 'tools', labelKey: 'models.deepCapability.tools' },
+  { id: 'stream', labelKey: 'models.deepCapability.stream' },
+  { id: 'reasoning', labelKey: 'models.deepCapability.reasoning' },
 ];
 
 function ProfileGrid({ profile }: { profile?: ModelProfile }) {
-  if (!profile) return <p className="detail-note">暂无 Token 限制与思考级别信息。</p>;
+  const { t } = useI18n();
+  if (!profile) return <p className="detail-note">{t('models.profileEmpty')}</p>;
 
   return (
     <dl className="detail-grid compact">
-      <dt>最大输入</dt>
+      <dt>{t('models.maxInput')}</dt>
       <dd>
         <LimitMini value={profile.limits.maxInputTokens} source={profile.limits.sources.maxInput} />
       </dd>
-      <dt>最大输出</dt>
+      <dt>{t('models.maxOutput')}</dt>
       <dd>
         <LimitMini
           value={profile.limits.maxOutputTokens}
           source={profile.limits.sources.maxOutput}
         />
       </dd>
-      <dt>上下文窗口</dt>
+      <dt>{t('models.contextWindow')}</dt>
       <dd>
         <LimitMini
           value={profile.limits.contextWindow}
           source={profile.limits.sources.context}
         />
       </dd>
-      <dt>思考级别</dt>
+      <dt>{t('models.reasoningLevel')}</dt>
       <dd>
         {profile.reasoning.levels.length > 0 ? (
           <span className="reasoning-levels">
@@ -434,7 +448,9 @@ function ProfileGrid({ profile }: { profile?: ModelProfile }) {
           <span>{reasoningLabel(profile.reasoning)}</span>
         )}
         {profile.reasoning.parameter ? (
-          <span className="reasoning-param">参数 {profile.reasoning.parameter}</span>
+          <span className="reasoning-param">
+            {t('models.reasoningParam', { param: profile.reasoning.parameter })}
+          </span>
         ) : null}
       </dd>
     </dl>
@@ -450,23 +466,24 @@ function ModelDetail({
   profile?: ModelProfile;
   deep?: DeepProbeRun;
 }) {
+  const { t } = useI18n();
   const lastTest = model?.lastTest;
   const hasDeep = Boolean(deep && deep.probes.length > 0);
 
   return (
     <div className="model-detail">
       <div className="model-detail-col">
-        <h4>{hasDeep ? '深度识别结果' : '能力与限制'}</h4>
+        <h4>{hasDeep ? t('models.deepResult') : t('models.capabilitiesLimits')}</h4>
         {hasDeep && deep ? (
           <>
             <div className="model-detail-tags">
-              {DEEP_CAPABILITIES.map(({ id, label }) => {
+              {DEEP_CAPABILITIES.map(({ id, labelKey }) => {
                 const probe = deep.probes.find((entry) => entry.id === id);
                 if (!probe) return null;
                 const state = capMini(probe.skipped ? null : probe.supported);
                 return (
                   <span className={`cap-mini${state.className}`} key={id}>
-                    {state.icon} {label}
+                    {state.icon} {t(labelKey)}
                   </span>
                 );
               })}
@@ -480,7 +497,7 @@ function ModelDetail({
                     <dd>
                       <span className={`probe-badge ${status.className}`}>{status.label}</span>
                       {probe.skipped
-                        ? ' 未执行'
+                        ? ` ${t('models.probeNotRun')}`
                         : ` ${Number(probe.latencyMs) || 0} ms`}
                       {probe.note ? (
                         <span className="detail-note"> · {probe.note}</span>
@@ -492,57 +509,61 @@ function ModelDetail({
             </dl>
             <ProfileGrid profile={profile} />
             <p className="detail-note">
-              能力来源：深度识别实测（{formatTime(deep.testedAt)}）；Token 限制与思考级别为目录 / 元数据参考值。
+              {t('models.deepSource', { time: formatTime(deep.testedAt) })}
             </p>
           </>
         ) : profile ? (
           <>
             <div className="model-detail-tags">
-              {CAPABILITIES.map(({ key, label }) => {
+              {CAPABILITIES.map(({ key, labelKey }) => {
                 const state = capMini(profile.capabilities[key]);
                 return (
                   <span className={`cap-mini${state.className}`} key={key}>
-                    {state.icon} {label}
+                    {state.icon} {t(labelKey)}
                   </span>
                 );
               })}
             </div>
             <ProfileGrid profile={profile} />
             <p className="detail-note">
-              能力来源：{capabilitySourceLabel(profile.capabilities.source)}
-              {profile.catalog ? `（目录 ${profile.catalog.id}）` : ''}
+              {t('models.capabilitySource', {
+                source: capabilitySourceLabel(profile.capabilities.source),
+              })}
+              {profile.catalog ? t('models.catalogParent', { id: profile.catalog.id }) : ''}
             </p>
-            <p className="detail-note">未进行深度识别，以上为名称匹配的参考结果。</p>
+            <p className="detail-note">{t('models.noDeep')}</p>
           </>
         ) : (
-          <p className="detail-note">暂无模型能力信息，点击「深度识别」获取。</p>
+          <p className="detail-note">{t('models.noProfile')}</p>
         )}
       </div>
 
       <div className="model-detail-col">
-        <h4>最近测试</h4>
+        <h4>{t('models.lastTest')}</h4>
         {lastTest ? (
           <>
             <div className="detail-status">
               <span className={lastTest.ok ? 'ok-badge' : 'fail-badge'}>
-                {lastTest.ok ? '✓ 正常' : '✕ 失败'}
+                {lastTest.ok ? t('models.lastTestOk') : t('models.lastTestFail')}
               </span>
               {lastTest.status ? <span>HTTP {lastTest.status}</span> : null}
               <span>{Number(lastTest.latencyMs) || 0} ms</span>
               {lastTest.usage?.inputTokens !== undefined ? (
-                <span>输入 {lastTest.usage.inputTokens} tokens</span>
+                <span>{t('models.resultInput', { count: lastTest.usage.inputTokens })}</span>
               ) : null}
               {lastTest.usage?.outputTokens !== undefined ? (
-                <span>输出 {lastTest.usage.outputTokens} tokens</span>
+                <span>{t('models.resultOutput', { count: lastTest.usage.outputTokens })}</span>
               ) : null}
             </div>
             <pre className={`detail-block compact${lastTest.ok ? '' : ' error'}`}>
-              {lastTest.ok ? (lastTest.reply ?? '') : (lastTest.error ?? '未知错误')}
+              {lastTest.ok
+                ? (lastTest.reply ?? '')
+                : (lastTest.error ?? t('common.unknownError'))}
             </pre>
             <p className="detail-note">{formatTime(lastTest.testedAt)}</p>
           </>
         ) : (
-          <p className="detail-note">该模型尚未测试。</p>
+          <p className="detail-note">{t('models.notTested')}</p>
         )}
       </div>
     </div>

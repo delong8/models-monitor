@@ -12,6 +12,7 @@ import { McpHistoryPanel } from './components/McpHistoryPanel';
 import { McpPanel } from './components/McpPanel';
 import { ModelInfoModal } from './components/ModelInfoModal';
 import { ModelsPanel } from './components/ModelsPanel';
+import { PiAgentModal } from './components/PiAgentModal';
 import { Sidebar } from './components/Sidebar';
 import type {
   AddModelResponse,
@@ -32,22 +33,32 @@ import type {
   ProviderCheck,
   ProviderCheckResponse,
   ProvidersResponse,
+  PiAgentConfig,
+  PiAgentSettingsResponse,
   PublicProvider,
   TestRecord,
   TestResponse,
   TestResult,
 } from './types';
 import { themeLabel, useTheme } from './theme';
-import { DEFAULT_PROMPT, HISTORY_PAGE_SIZE } from './utils';
+import { defaultTestPrompt, HISTORY_PAGE_SIZE } from './utils';
+import { useI18n } from './i18n';
 
 type ToastKind = 'info' | 'ok' | 'error' | 'warn';
 type ToastState = { message: string; type: ToastKind };
 
 export function App() {
+  const { t, language } = useI18n();
   const [providers, setProviders] = useState<PublicProvider[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'providers' | 'mcp'>('providers');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [piAgentOpen, setPiAgentOpen] = useState(false);
+  const [piAgentConfig, setPiAgentConfig] = useState<PiAgentConfig>({
+    providerId: null,
+    model: '',
+    mcpServerIds: [],
+  });
   const { preference: themePreference, resolved: resolvedTheme, setPreference } = useTheme();
 
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
@@ -87,7 +98,8 @@ export function App() {
   const [result, setResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [identifying, setIdentifying] = useState(false);
-  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
+  const initialPrompt = useRef(defaultTestPrompt());
+  const [prompt, setPrompt] = useState(initialPrompt.current);
   const [timeoutMs, setTimeoutMs] = useState(20000);
 
   const [history, setHistory] = useState<TestRecord[]>([]);
@@ -111,6 +123,13 @@ export function App() {
   const deepRunRef = useRef(0);
   const [deepResults, setDeepResults] = useState<Record<string, DeepProbeRun>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
+  const piAgentSaveSeq = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    const next = defaultTestPrompt();
+    setPrompt((current) => (current === initialPrompt.current ? next : current));
+    initialPrompt.current = next;
+  }, [language]);
 
   const selectedProvider = useMemo(
     () => providers.find((provider) => provider.id === selectedId) ?? null,
@@ -124,6 +143,17 @@ export function App() {
     () => mcpServers.find((server) => server.id === mcpSelectedId) ?? null,
     [mcpServers, mcpSelectedId],
   );
+  const piAgentProvider = useMemo(
+    () => providers.find((provider) => provider.id === piAgentConfig.providerId) ?? null,
+    [providers, piAgentConfig.providerId],
+  );
+  const piAgentConfigured = Boolean(piAgentProvider && piAgentConfig.model);
+  const piAgentSummary = piAgentConfigured
+    ? t('piAgent.sidebarModel', {
+        provider: piAgentProvider?.name ?? '',
+        model: piAgentConfig.model,
+      })
+    : t('piAgent.sidebarUnconfigured');
 
   const mergedModels = useMemo(() => {
     const saved = new Map((selectedProvider?.models ?? []).map((model) => [model.name, model]));
@@ -193,11 +223,11 @@ export function App() {
         if (animate) setHistoryAnimateKey((key) => key + 1);
       } catch (err) {
         if (seq === historySeq.current) {
-          notify(`加载测试记录失败：${errorMessage(err)}`, 'error');
+          notify(t('app.loadHistoryFailed', { error: errorMessage(err) }), 'error');
         }
       }
     },
-    [notify],
+    [notify, t],
   );
 
   const checkSeq = useRef(0);
@@ -263,6 +293,48 @@ export function App() {
     void fetchMcpServers();
   }, [fetchMcpServers]);
 
+  const refreshPiAgentConfig = useCallback(
+    async (reportError = false) => {
+      try {
+        const data = await api<PiAgentSettingsResponse>('/api/pi-agent/settings');
+        setPiAgentConfig(data.config);
+      } catch (err) {
+        if (reportError) {
+          notify(
+            t('piAgent.settingsLoadFailed', { error: errorMessage(err) }),
+            'error',
+          );
+        }
+      }
+    },
+    [notify, t],
+  );
+
+  useEffect(() => {
+    void refreshPiAgentConfig(true);
+  }, [refreshPiAgentConfig]);
+
+  const savePiAgentConfig = (next: PiAgentConfig) => {
+    setPiAgentConfig(next);
+    // Serialize writes so rapid checkbox toggles cannot land out of order.
+    piAgentSaveSeq.current = piAgentSaveSeq.current.then(async () => {
+      try {
+        const data = await api<PiAgentSettingsResponse>('/api/pi-agent/settings', {
+          method: 'PUT',
+          body: JSON.stringify(next),
+        });
+        setPiAgentConfig(data.config);
+        notify(t('settings.piAgentSaved'), 'ok');
+      } catch (err) {
+        notify(
+          t('settings.piAgentSaveFailed', { error: errorMessage(err) }),
+          'error',
+        );
+        await refreshPiAgentConfig(false);
+      }
+    });
+  };
+
   const mcpHistorySeq = useRef(0);
   const fetchMcpHistory = useCallback(
     async (serverId: string | null, page = 1, animate = false) => {
@@ -296,13 +368,13 @@ export function App() {
         if (animate) setMcpHistoryAnimateKey((key) => key + 1);
       } catch (err) {
         if (seq === mcpHistorySeq.current) {
-          notify(`加载 MCP 调用记录失败：${errorMessage(err)}`, 'error');
+          notify(t('app.loadMcpHistoryFailed', { error: errorMessage(err) }), 'error');
         }
       } finally {
         if (seq === mcpHistorySeq.current) setMcpHistoryLoading(false);
       }
     },
-    [notify],
+    [notify, t],
   );
 
   useEffect(() => {
@@ -335,13 +407,13 @@ export function App() {
         setProviders(data.providers);
         setSelectedId(data.providers[0]?.id ?? null);
       } catch (err) {
-        if (alive) notify(`初始化失败：${errorMessage(err)}`, 'error');
+        if (alive) notify(t('app.initFailed', { error: errorMessage(err) }), 'error');
       }
     })();
     return () => {
       alive = false;
     };
-  }, [notify]);
+  }, [notify, t]);
 
   // Selection changes: reset per-provider view, check provider, load history.
   useEffect(() => {
@@ -380,6 +452,7 @@ export function App() {
         addModelOpen ||
         mcpDrawerOpen ||
         mcpDetailRecord ||
+        piAgentOpen ||
         settingsOpen,
     );
     document.body.classList.toggle('modal-open', hasOverlay);
@@ -391,6 +464,7 @@ export function App() {
     addModelOpen,
     mcpDrawerOpen,
     mcpDetailRecord,
+    piAgentOpen,
     settingsOpen,
   ]);
 
@@ -399,6 +473,10 @@ export function App() {
       if (event.key !== 'Escape') return;
       if (settingsOpen) {
         setSettingsOpen(false);
+        return;
+      }
+      if (piAgentOpen) {
+        setPiAgentOpen(false);
         return;
       }
       if (mcpDetailRecord) {
@@ -438,6 +516,7 @@ export function App() {
     addModelOpen,
     mcpDrawerOpen,
     mcpDetailRecord,
+    piAgentOpen,
     settingsOpen,
   ]);
 
@@ -466,7 +545,7 @@ export function App() {
     } else {
       setConfigProviderId(saved.id);
     }
-    notify('Provider 已保存', 'ok');
+    notify(t('app.providerSaved'), 'ok');
 
     if (selectedId === saved.id) {
       void runCheck(saved.id);
@@ -484,7 +563,9 @@ export function App() {
     setModelInput(data.model.name);
     setResult(null);
     notify(
-      data.created ? `已添加模型「${data.model.name}」` : `模型「${data.model.name}」已在列表中`,
+      data.created
+        ? t('app.modelAdded', { model: data.model.name })
+        : t('app.modelExists', { model: data.model.name }),
       data.created ? 'ok' : 'warn',
     );
   };
@@ -510,13 +591,13 @@ export function App() {
     setSidebarTab('mcp');
     if (mcpSelectedId === saved.id) setMcpTestRecord(null);
     setMcpSelectedId(saved.id);
-    notify('MCP 配置已保存', 'ok');
+    notify(t('app.mcpSaved'), 'ok');
   };
 
   const deleteMcpServer = async (id: string): Promise<boolean> => {
     const server = mcpServers.find((entry) => entry.id === id);
     if (!server) return false;
-    if (!window.confirm(`确定删除 MCP 服务「${server.name}」？`)) return false;
+    if (!window.confirm(t('app.confirmDeleteMcp', { name: server.name }))) return false;
 
     try {
       await api(`/api/mcp-servers/${id}`, { method: 'DELETE' });
@@ -534,7 +615,8 @@ export function App() {
         setMcpHistoryTotal(0);
         setMcpHistoryPage(1);
       }
-      notify('已删除 MCP 配置', 'ok');
+      notify(t('app.mcpDeleted'), 'ok');
+      void refreshPiAgentConfig(false);
       return true;
     } catch (err) {
       notify(errorMessage(err), 'error');
@@ -543,11 +625,11 @@ export function App() {
   };
 
   const testMcp = async () => {
-    if (!selectedMcp) return notify('请先选择 MCP 服务', 'warn');
-    if (mcpTesting) return notify('正在调用 MCP，请稍候', 'warn');
+    if (!selectedMcp) return notify(t('app.selectMcpFirst'), 'warn');
+    if (mcpTesting) return notify(t('app.mcpBusy'), 'warn');
 
     const method = mcpMethod.trim();
-    if (!method) return notify('请填写 MCP 方法', 'warn');
+    if (!method) return notify(t('app.mcpMethodRequired'), 'warn');
 
     let params: unknown;
     const paramsText = mcpParamsText.trim();
@@ -555,7 +637,7 @@ export function App() {
       try {
         params = JSON.parse(paramsText);
       } catch {
-        return notify('参数不是合法 JSON', 'error');
+        return notify(t('app.invalidJsonParams'), 'error');
       }
     }
 
@@ -581,11 +663,15 @@ export function App() {
         await fetchMcpHistory(server.id, 1, true);
       }
       notify(
-        data.record.ok ? 'MCP 调用成功' : `MCP 调用失败：${data.record.error ?? '未知错误'}`,
+        data.record.ok
+          ? t('app.mcpCallSuccess')
+          : t('app.mcpCallFailed', {
+              error: data.record.error ?? t('common.unknownError'),
+            }),
         data.record.ok ? 'ok' : 'error',
       );
     } catch (err) {
-      notify(`MCP 调用失败：${errorMessage(err)}`, 'error');
+      notify(t('app.mcpCallFailed', { error: errorMessage(err) }), 'error');
     } finally {
       setMcpTesting(false);
     }
@@ -595,7 +681,10 @@ export function App() {
     if (!selectedMcp || mcpHistoryTotal === 0) return;
     if (
       !window.confirm(
-        `清空「${selectedMcp.name}」的 ${mcpHistoryTotal} 条调用记录？此操作不可撤销。`,
+        t('app.confirmClearMcpHistory', {
+          name: selectedMcp.name,
+          count: mcpHistoryTotal,
+        }),
       )
     ) {
       return;
@@ -612,7 +701,7 @@ export function App() {
         setMcpHistoryTotal(0);
         setMcpHistoryPage(1);
       }
-      notify(`已清除 ${Number(data.removed) || 0} 条 MCP 调用记录`, 'ok');
+      notify(t('app.mcpHistoryCleared', { count: Number(data.removed) || 0 }), 'ok');
     } catch (err) {
       notify(errorMessage(err), 'error');
     }
@@ -621,7 +710,7 @@ export function App() {
   const deleteProvider = async (id: string) => {
     const provider = providers.find((entry) => entry.id === id);
     if (!provider) return;
-    if (!window.confirm(`确定删除「${provider.name}」？其模型记录与历史会一并删除。`)) return;
+    if (!window.confirm(t('app.confirmDeleteProvider', { name: provider.name }))) return;
 
     try {
       await api(`/api/providers/${id}`, { method: 'DELETE' });
@@ -643,17 +732,18 @@ export function App() {
         setConfigOpen(false);
         setConfigProviderId(null);
       }
-      notify('已删除', 'ok');
+      notify(t('app.deleted'), 'ok');
+      void refreshPiAgentConfig(false);
     } catch (err) {
       notify(errorMessage(err), 'error');
     }
   };
 
   const testModel = async (modelOverride?: string) => {
-    if (testingAllModels) return notify('正在批量测试模型，请稍候', 'warn');
-    if (!selectedProvider) return notify('请先选择 Provider，再选择模型测试', 'warn');
+    if (testingAllModels) return notify(t('app.testingAllBusy'), 'warn');
+    if (!selectedProvider) return notify(t('app.selectProviderAndModel'), 'warn');
     const model = (modelOverride ?? modelInput).trim();
-    if (!model) return notify('请选择或输入模型 ID', 'warn');
+    if (!model) return notify(t('app.modelIdRequired'), 'warn');
 
     setModelInput(model);
     setTesting(true);
@@ -669,7 +759,7 @@ export function App() {
           kind: selectedProvider.kind,
           baseUrl: selectedProvider.baseUrl,
           model,
-          prompt: prompt.trim() || DEFAULT_PROMPT,
+          prompt: prompt.trim() || defaultTestPrompt(),
           timeoutMs: timeout,
         }),
       });
@@ -697,17 +787,17 @@ export function App() {
 
   const testAllModels = async () => {
     if (testingAllModels) return;
-    if (!selectedProvider) return notify('请先选择 Provider', 'warn');
+    if (!selectedProvider) return notify(t('app.selectProvider'), 'warn');
 
     const provider = selectedProvider;
     const models = [...mergedModels.names];
     if (models.length === 0) {
-      notify('当前 Provider 没有可测试的模型', 'warn');
+      notify(t('app.noTestableModels'), 'warn');
       return;
     }
 
     const timeout = Math.min(Math.max(Math.round(timeoutMs) || 20000, 1000), 120000);
-    const promptText = prompt.trim() || DEFAULT_PROMPT;
+    const promptText = prompt.trim() || defaultTestPrompt();
     let success = 0;
     let failed = 0;
 
@@ -740,7 +830,7 @@ export function App() {
           else failed += 1;
         } catch (err) {
           failed += 1;
-          notify(`${model}：${errorMessage(err)}`, 'error');
+          notify(t('app.providerCheckError', { name: model, error: errorMessage(err) }), 'error');
         }
 
         if (selectedIdRef.current !== provider.id) break;
@@ -751,7 +841,7 @@ export function App() {
 
       if (selectedIdRef.current === provider.id) {
         notify(
-          `全部测试完成：成功 ${success} 个，失败 ${failed} 个`,
+          t('app.allTestsDone', { success, failed }),
           failed > 0 ? 'warn' : 'ok',
         );
       }
@@ -761,10 +851,10 @@ export function App() {
   };
 
   const identifyModel = async (modelOverride?: string) => {
-    if (testingAllModels) return notify('正在批量测试模型，请稍候', 'warn');
-    if (!selectedProvider) return notify('请先选择 Provider，再识别模型', 'warn');
+    if (testingAllModels) return notify(t('app.testingAllBusy'), 'warn');
+    if (!selectedProvider) return notify(t('app.selectProviderIdentify'), 'warn');
     const model = (modelOverride ?? modelInput).trim();
-    if (!model) return notify('请选择或输入模型 ID', 'warn');
+    if (!model) return notify(t('app.modelIdRequired'), 'warn');
 
     setModelInput(model);
     setIdentifying(true);
@@ -800,22 +890,22 @@ export function App() {
   };
 
   const deepIdentifyModel = async (modelOverride?: string) => {
-    if (deepInfo?.probing) return notify('正在进行深度识别，请稍候', 'warn');
-    if (!selectedProvider) return notify('请先选择 Provider', 'warn');
+    if (deepInfo?.probing) return notify(t('app.deepBusy'), 'warn');
+    if (!selectedProvider) return notify(t('app.selectProvider'), 'warn');
 
     const model = (modelOverride ?? modelInput).trim();
-    if (!model) return notify('请选择或输入模型 ID', 'warn');
+    if (!model) return notify(t('app.modelIdRequired'), 'warn');
 
     const category = modelTypes[model]?.category;
     if (category && category !== 'chat' && category !== 'reasoning') {
-      return notify('该模型类型暂不支持深度识别', 'warn');
+      return notify(t('app.deepUnsupported'), 'warn');
     }
 
     const probeCount = selectedProvider.kind === 'anthropic' ? 4 : 6;
     const maxProbeTokens = selectedProvider.kind === 'openai-responses' ? 64 : 16;
     if (
       !window.confirm(
-        `深度识别会向该模型发送约 ${probeCount} 个短探测请求（每个输出不超过 ${maxProbeTokens} tokens），可能产生少量费用。继续？`,
+        t('app.confirmDeep', { count: probeCount, tokens: maxProbeTokens }),
       )
     ) {
       return;
@@ -874,7 +964,7 @@ export function App() {
     if (!selectedProvider) return;
     const model = selectedProvider.models.find((entry) => entry.id === id);
     if (!model) return;
-    if (!window.confirm(`移除模型记录「${model.name}」？历史记录不会删除。`)) return;
+    if (!window.confirm(t('app.confirmRemoveModel', { model: model.name }))) return;
 
     try {
       await api(`/api/models/${id}`, { method: 'DELETE' });
@@ -897,7 +987,8 @@ export function App() {
         setModelInput('');
         setResult(null);
       }
-      notify('已移除模型记录', 'ok');
+      notify(t('app.modelRemoved'), 'ok');
+      void refreshPiAgentConfig(false);
     } catch (err) {
       notify(errorMessage(err), 'error');
     }
@@ -907,7 +998,7 @@ export function App() {
     if (!selectedProvider || historyTotal === 0) return;
     if (
       !window.confirm(
-        `清除「${selectedProvider.name}」的 ${historyTotal} 条请求记录？此操作不可撤销。`,
+        t('app.confirmClearHistory', { name: selectedProvider.name, count: historyTotal }),
       )
     ) {
       return;
@@ -921,7 +1012,7 @@ export function App() {
       setHistory([]);
       setHistoryTotal(0);
       setHistoryPage(1);
-      notify(`已清除 ${Number(data.removed) || 0} 条请求记录`, 'ok');
+      notify(t('app.historyCleared', { count: Number(data.removed) || 0 }), 'ok');
     } catch (err) {
       notify(errorMessage(err), 'error');
     }
@@ -945,16 +1036,18 @@ export function App() {
     const includesKeys = providers.some((provider) => provider.hasApiKey);
     if (
       includesKeys &&
-      !window.confirm('导出的配置文件会包含完整 API Key，请妥善保管。继续导出？')
+      !window.confirm(t('app.exportKeyWarning'))
     ) {
       return;
     }
 
     try {
-      const response = await fetch('/api/config/export');
+      const response = await fetch('/api/config/export', {
+        headers: { 'Accept-Language': language },
+      });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
-        throw new Error(data?.error || `导出失败（HTTP ${response.status}）`);
+        throw new Error(data?.error || t('app.exportFailedHttp', { status: response.status }));
       }
 
       const blob = await response.blob();
@@ -967,7 +1060,7 @@ export function App() {
       link.remove();
       URL.revokeObjectURL(url);
       notify(
-        includesKeys ? '已导出配置（含 API Key，请妥善保管）' : '已导出配置',
+        includesKeys ? t('app.exportedWithKeys') : t('app.exported'),
         'ok',
       );
     } catch (err) {
@@ -982,16 +1075,16 @@ export function App() {
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error('文件不是合法的 JSON');
+        throw new Error(t('app.invalidJsonFile'));
       }
 
       const list =
         Array.isArray(data) ? data : (data as { providers?: unknown })?.providers;
       if (!Array.isArray(list) || list.length === 0) {
-        throw new Error('文件里没有可导入的 Provider 配置');
+        throw new Error(t('app.noProvidersInFile'));
       }
       if (list.length > 200) {
-        throw new Error('单次最多导入 200 个 Provider');
+        throw new Error(t('app.tooManyProviders'));
       }
 
       const hasKeys = list.some(
@@ -1002,11 +1095,11 @@ export function App() {
           (entry as { apiKey: string }).apiKey.trim(),
       );
       const hint = hasKeys
-        ? '文件中的 API Key 会一并导入。'
-        : '文件不含 API Key，导入后需要手动补齐。';
+        ? t('app.importKeysHint')
+        : t('app.importNoKeysHint');
       if (
         !window.confirm(
-          `将导入 ${list.length} 个 Provider（名称和地址相同的会自动合并）。${hint}继续？`,
+          t('app.confirmImport', { count: list.length, hint }),
         )
       ) {
         return;
@@ -1019,17 +1112,21 @@ export function App() {
 
       await reloadProviders(selectedId);
       notify(
-        `导入完成：新增 ${result.imported} 个 Provider、${result.models} 个模型，合并 ${result.skipped} 个 Provider`,
+        t('app.importDone', {
+          imported: result.imported,
+          models: result.models,
+          skipped: result.skipped,
+        }),
         result.imported > 0 || result.models > 0 ? 'ok' : 'warn',
       );
     } catch (err) {
-      notify(`导入失败：${errorMessage(err)}`, 'error');
+      notify(t('app.importFailed', { error: errorMessage(err) }), 'error');
     }
   };
 
   const testAllProviders = async () => {
     if (providers.length === 0) {
-      notify('还没有可检测的 Provider', 'warn');
+      notify(t('app.noProvidersToCheck'), 'warn');
       return;
     }
 
@@ -1058,7 +1155,10 @@ export function App() {
             setModelProfiles(data.modelProfiles ?? {});
           }
         } catch (err) {
-          notify(`${provider.name}：${errorMessage(err)}`, 'error');
+          notify(
+            t('app.providerCheckError', { name: provider.name, error: errorMessage(err) }),
+            'error',
+          );
         } finally {
           setCheckingId(null);
         }
@@ -1071,8 +1171,8 @@ export function App() {
       const failed = fresh.providers.filter((p) => p.lastCheck && !p.lastCheck.ok).length;
       notify(
         failed > 0
-          ? `检测完成：${failed} 个 Provider 连通失败`
-          : '检测完成：全部 Provider 连通正常',
+          ? t('app.checkDoneFailed', { count: failed })
+          : t('app.checkDoneOk'),
         failed > 0 ? 'warn' : 'ok',
       );
     } finally {
@@ -1119,8 +1219,11 @@ export function App() {
           onNewMcp={() => openMcpDrawer(null)}
           onEditMcp={openMcpDrawer}
           onDeleteMcp={(id) => void deleteMcpServer(id)}
-          themeLabel={themeLabel(themePreference)}
+          themeLabel={themeLabel(themePreference, t)}
           onOpenSettings={() => setSettingsOpen(true)}
+          piAgentSummary={piAgentSummary}
+          piAgentConfigured={piAgentConfigured}
+          onOpenPiAgent={() => setPiAgentOpen(true)}
         />
 
         {/* Both branches keep an explicit key so a tab switch swaps the whole
@@ -1175,7 +1278,7 @@ export function App() {
             testingAllModels={testingAllModels}
             onTestAllModels={() => void testAllModels()}
             onAddModel={() => {
-              if (!selectedProvider) return notify('请先选择 Provider', 'warn');
+              if (!selectedProvider) return notify(t('app.selectProvider'), 'warn');
               setAddModelOpen(true);
             }}
             deepProbing={deepInfo?.probing ?? false}
@@ -1293,12 +1396,26 @@ export function App() {
         />
       ) : null}
 
+      {piAgentOpen ? (
+        <PiAgentModal
+          config={piAgentConfig}
+          providers={providers}
+          mcpServers={mcpServers}
+          onClose={() => setPiAgentOpen(false)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : null}
+
       {settingsOpen ? (
         <GlobalSettingsModal
           preference={themePreference}
           resolved={resolvedTheme}
           onChange={setPreference}
           onClose={() => setSettingsOpen(false)}
+          providers={providers}
+          mcpServers={mcpServers}
+          piAgent={piAgentConfig}
+          onPiAgentChange={savePiAgentConfig}
         />
       ) : null}
 

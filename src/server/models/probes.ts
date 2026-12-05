@@ -1,4 +1,5 @@
 import type { ProviderKind, TestResult } from '../types.js';
+import { t } from '../i18n.js';
 
 export type ProbeId = 'baseline' | 'json' | 'tools' | 'image' | 'stream' | 'reasoning';
 
@@ -26,34 +27,36 @@ export interface DeepProbeResult {
 const TINY_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-const IMAGE_PROMPT = '这张图的主色是什么？只回答颜色。';
+function imagePrompt(): string {
+  return t('probe.prompt.image');
+}
 
 function openaiProbes(model: string): ProbeDefinition[] {
   return [
     {
       id: 'baseline',
-      label: '文本对话',
+      label: t('probe.label.baseline'),
       body: {
         model,
         max_tokens: 8,
         temperature: 0,
-        messages: [{ role: 'user', content: '只回复 OK' }],
+        messages: [{ role: 'user', content: t('probe.prompt.ok') }],
       },
     },
     {
       id: 'json',
-      label: 'JSON 模式',
+      label: t('probe.label.json'),
       body: {
         model,
         max_tokens: 16,
         temperature: 0,
         response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: '只输出 JSON：{"ok":true}' }],
+        messages: [{ role: 'user', content: t('probe.prompt.json') }],
       },
     },
     {
       id: 'tools',
-      label: '工具调用',
+      label: t('probe.label.tools'),
       body: {
         model,
         max_tokens: 16,
@@ -63,17 +66,17 @@ function openaiProbes(model: string): ProbeDefinition[] {
             type: 'function',
             function: {
               name: 'ping',
-              description: '连通性探测工具',
+              description: t('probe.toolDescription'),
               parameters: { type: 'object', properties: {}, additionalProperties: false },
             },
           },
         ],
-        messages: [{ role: 'user', content: '请调用 ping 工具' }],
+        messages: [{ role: 'user', content: t('probe.prompt.tools') }],
       },
     },
     {
       id: 'image',
-      label: '图片输入',
+      label: t('probe.label.image'),
       body: {
         model,
         max_tokens: 8,
@@ -82,7 +85,7 @@ function openaiProbes(model: string): ProbeDefinition[] {
           {
             role: 'user',
             content: [
-              { type: 'text', text: IMAGE_PROMPT },
+              { type: 'text', text: imagePrompt() },
               {
                 type: 'image_url',
                 image_url: { url: `data:image/png;base64,${TINY_PNG}` },
@@ -94,23 +97,23 @@ function openaiProbes(model: string): ProbeDefinition[] {
     },
     {
       id: 'stream',
-      label: '流式输出',
+      label: t('probe.label.stream'),
       body: {
         model,
         max_tokens: 4,
         stream: true,
-        messages: [{ role: 'user', content: '只回复 OK' }],
+        messages: [{ role: 'user', content: t('probe.prompt.ok') }],
       },
     },
     {
       id: 'reasoning',
-      label: '推理参数',
+      label: t('probe.label.reasoning'),
       body: {
         model,
         max_tokens: 8,
         temperature: 0,
         reasoning_effort: 'low',
-        messages: [{ role: 'user', content: '只回复 OK' }],
+        messages: [{ role: 'user', content: t('probe.prompt.ok') }],
       },
     },
   ];
@@ -120,23 +123,23 @@ function anthropicProbes(model: string): ProbeDefinition[] {
   return [
     {
       id: 'baseline',
-      label: '文本对话',
+      label: t('probe.label.baseline'),
       body: {
         model,
         max_tokens: 8,
         temperature: 0,
-        messages: [{ role: 'user', content: '只回复 OK' }],
+        messages: [{ role: 'user', content: t('probe.prompt.ok') }],
       },
     },
     {
       id: 'json',
-      label: 'JSON 模式',
+      label: t('probe.label.json'),
       skipped: true,
-      note: 'Anthropic Messages API 没有 response_format 参数',
+      note: t('probe.note.anthropicJson'),
     },
     {
       id: 'tools',
-      label: '工具调用',
+      label: t('probe.label.tools'),
       body: {
         model,
         max_tokens: 16,
@@ -144,16 +147,16 @@ function anthropicProbes(model: string): ProbeDefinition[] {
         tools: [
           {
             name: 'ping',
-            description: '连通性探测工具',
+            description: t('probe.toolDescription'),
             input_schema: { type: 'object', properties: {} },
           },
         ],
-        messages: [{ role: 'user', content: '请调用 ping 工具' }],
+        messages: [{ role: 'user', content: t('probe.prompt.tools') }],
       },
     },
     {
       id: 'image',
-      label: '图片输入',
+      label: t('probe.label.image'),
       body: {
         model,
         max_tokens: 8,
@@ -162,7 +165,7 @@ function anthropicProbes(model: string): ProbeDefinition[] {
           {
             role: 'user',
             content: [
-              { type: 'text', text: IMAGE_PROMPT },
+              { type: 'text', text: imagePrompt() },
               {
                 type: 'image',
                 source: { type: 'base64', media_type: 'image/png', data: TINY_PNG },
@@ -174,19 +177,19 @@ function anthropicProbes(model: string): ProbeDefinition[] {
     },
     {
       id: 'stream',
-      label: '流式输出',
+      label: t('probe.label.stream'),
       body: {
         model,
         max_tokens: 4,
         stream: true,
-        messages: [{ role: 'user', content: '只回复 OK' }],
+        messages: [{ role: 'user', content: t('probe.prompt.ok') }],
       },
     },
     {
       id: 'reasoning',
-      label: '推理参数',
+      label: t('probe.label.reasoning'),
       skipped: true,
-      note: 'Anthropic 通过 thinking 预算控制推理，未做探测',
+      note: t('probe.note.anthropicReasoning'),
     },
   ];
 }
@@ -195,35 +198,35 @@ function responsesProbes(model: string): ProbeDefinition[] {
   return [
     {
       id: 'baseline',
-      label: '文本对话',
+      label: t('probe.label.baseline'),
       body: {
         model,
-        input: '只回复 OK',
+        input: t('probe.prompt.ok'),
         max_output_tokens: 32,
       },
     },
     {
       id: 'json',
-      label: 'JSON 模式',
+      label: t('probe.label.json'),
       body: {
         model,
-        input: '只输出 JSON：{"ok":true}',
+        input: t('probe.prompt.json'),
         max_output_tokens: 64,
         text: { format: { type: 'json_object' } },
       },
     },
     {
       id: 'tools',
-      label: '工具调用',
+      label: t('probe.label.tools'),
       body: {
         model,
-        input: '请调用 ping 工具',
+        input: t('probe.prompt.tools'),
         max_output_tokens: 64,
         tools: [
           {
             type: 'function',
             name: 'ping',
-            description: '连通性探测工具',
+            description: t('probe.toolDescription'),
             parameters: { type: 'object', properties: {}, additionalProperties: false },
           },
         ],
@@ -231,7 +234,7 @@ function responsesProbes(model: string): ProbeDefinition[] {
     },
     {
       id: 'image',
-      label: '图片输入',
+      label: t('probe.label.image'),
       body: {
         model,
         max_output_tokens: 32,
@@ -239,7 +242,7 @@ function responsesProbes(model: string): ProbeDefinition[] {
           {
             role: 'user',
             content: [
-              { type: 'input_text', text: IMAGE_PROMPT },
+              { type: 'input_text', text: imagePrompt() },
               {
                 type: 'input_image',
                 image_url: `data:image/png;base64,${TINY_PNG}`,
@@ -251,20 +254,20 @@ function responsesProbes(model: string): ProbeDefinition[] {
     },
     {
       id: 'stream',
-      label: '流式输出',
+      label: t('probe.label.stream'),
       body: {
         model,
-        input: '只回复 OK',
+        input: t('probe.prompt.ok'),
         max_output_tokens: 32,
         stream: true,
       },
     },
     {
       id: 'reasoning',
-      label: '推理参数',
+      label: t('probe.label.reasoning'),
       body: {
         model,
-        input: '只回复 OK',
+        input: t('probe.prompt.ok'),
         max_output_tokens: 64,
         reasoning: { effort: 'low' },
       },
@@ -291,7 +294,7 @@ export function interpretProbe(
         JSON.parse(result.reply ?? '');
         return { supported: true };
       } catch {
-        return { supported: false, note: '响应不是合法 JSON' };
+        return { supported: false, note: t('probe.note.jsonInvalid') };
       }
     }
     case 'tools':
@@ -299,14 +302,14 @@ export function interpretProbe(
     case 'image':
       return {
         supported: result.ok,
-        ...(result.ok ? {} : { note: '模型或网关拒绝了图片输入' }),
+        ...(result.ok ? {} : { note: t('probe.note.imageRejected') }),
       };
     case 'stream': {
       const body = result.responseBody ?? '';
       return { supported: result.ok && /(^|\n)data:/.test(body) };
     }
     case 'reasoning': {
-      if (result.ok) return { supported: true, note: '参数被接受，但不保证实际生效' };
+      if (result.ok) return { supported: true, note: t('probe.note.reasoningAccepted') };
       if (result.status !== undefined && result.status >= 400 && result.status < 500) {
         return { supported: false };
       }

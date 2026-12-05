@@ -24,6 +24,7 @@ import {
   interpretProbe,
   type DeepProbeResult,
 } from '../models/probes.js';
+import { runPiAgent, type PiAgentHistoryMessage } from '../pi-agent.js';
 import type { ProviderStore } from '../store.js';
 import type {
   HistoryResult,
@@ -31,6 +32,7 @@ import type {
   McpServerInput,
   McpTransport,
   ModelListResult,
+  PiAgentConfig,
   Provider,
   ProviderCheck,
   ProviderInput,
@@ -38,6 +40,7 @@ import type {
   PublicProvider,
 } from '../types.js';
 import { maskApiKey, normalizeBaseUrl, requireText } from '../util.js';
+import { t } from '../i18n.js';
 
 interface ProviderBody {
   name?: unknown;
@@ -94,6 +97,17 @@ interface ModelInfoBody extends ConnectionBody {
 interface DeepProbeBody extends ConnectionBody {
   model?: unknown;
   timeoutMs?: unknown;
+}
+
+interface PiAgentSettingsBody {
+  providerId?: unknown;
+  model?: unknown;
+  mcpServerIds?: unknown;
+}
+
+interface PiAgentChatBody {
+  message?: unknown;
+  history?: unknown;
 }
 
 const providerProperties = {
@@ -191,6 +205,42 @@ const mcpServerBodySchema = {
   },
 } as const;
 
+const piAgentSettingsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    providerId: { type: ['string', 'null'] },
+    model: { type: 'string', maxLength: 200 },
+    mcpServerIds: {
+      type: 'array',
+      maxItems: 100,
+      items: { type: 'string', minLength: 1, maxLength: 100 },
+    },
+  },
+} as const;
+
+const piAgentChatSchema = {
+  type: 'object',
+  required: ['message'],
+  additionalProperties: false,
+  properties: {
+    message: { type: 'string', minLength: 1, maxLength: 200_000 },
+    history: {
+      type: 'array',
+      maxItems: 60,
+      items: {
+        type: 'object',
+        required: ['role', 'content'],
+        additionalProperties: false,
+        properties: {
+          role: { type: 'string', enum: ['user', 'assistant'] },
+          content: { type: 'string', maxLength: 100_000 },
+        },
+      },
+    },
+  },
+} as const;
+
 const importBodySchema = {
   type: 'object',
   required: ['providers'],
@@ -221,25 +271,25 @@ const importBodySchema = {
 
 function parseMcpTransport(value: unknown): McpTransport {
   if (value === 'stdio' || value === 'sse' || value === 'http') return value;
-  throw new HttpError(400, 'transport 必须是 "stdio"、"sse" 或 "http"');
+  throw new HttpError(400, t('error.invalidTransport'));
 }
 
 function parseStringMap(value: unknown, field: string): Record<string, string> {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new HttpError(400, `${field} 必须是键值对象`);
+    throw new HttpError(400, t('error.stringMap', { field }));
   }
 
   const result: Record<string, string> = {};
   for (const [rawKey, rawValue] of Object.entries(value as Record<string, unknown>)) {
     const key = rawKey.trim();
-    if (!key) throw new HttpError(400, `${field} 的键不能为空`);
-    if (key.length > 100) throw new HttpError(400, `${field} 的键过长（上限 100 字符）`);
+    if (!key) throw new HttpError(400, t('error.emptyKey', { field }));
+    if (key.length > 100) throw new HttpError(400, t('error.keyTooLong', { field }));
     if (typeof rawValue !== 'string') {
-      throw new HttpError(400, `${field}.${key} 必须是字符串`);
+      throw new HttpError(400, t('error.valueString', { field, key }));
     }
     if (rawValue.length > 4000) {
-      throw new HttpError(400, `${field}.${key} 过长（上限 4000 字符）`);
+      throw new HttpError(400, t('error.valueTooLong', { field, key }));
     }
     result[key] = rawValue;
   }
@@ -252,7 +302,7 @@ function parseMcpServerInput(body: McpServerBody): McpServerInput {
   const description =
     typeof body.description === 'string' ? body.description.trim() : '';
   if (description.length > 300) {
-    throw new HttpError(400, 'description 过长（上限 300 字符）');
+    throw new HttpError(400, t('error.descriptionTooLong'));
   }
 
   const transport = parseMcpTransport(body.transport);
@@ -285,10 +335,10 @@ function parseMcpServerInput(body: McpServerBody): McpServerInput {
   try {
     parsedUrl = new URL(url);
   } catch {
-    throw new HttpError(400, 'url 不是合法的 URL');
+    throw new HttpError(400, t('error.invalidUrl'));
   }
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    throw new HttpError(400, 'url 必须以 http:// 或 https:// 开头');
+    throw new HttpError(400, t('error.urlProtocol'));
   }
 
   return {
@@ -307,7 +357,7 @@ function parseKind(value: unknown): ProviderKind {
   if (value === 'openai' || value === 'openai-responses' || value === 'anthropic') {
     return value;
   }
-  throw new HttpError(400, 'kind 必须是 "openai"、"openai-responses" 或 "anthropic"');
+  throw new HttpError(400, t('error.invalidKind'));
 }
 
 function parseProviderInput(body: ProviderBody, current?: Provider): ProviderInput {
@@ -384,11 +434,11 @@ function resolveTarget(body: ConnectionBody, store: ProviderStore) {
       : undefined;
 
   if (typeof body.providerId === 'string' && body.providerId && !stored) {
-    throw new HttpError(404, 'Provider 不存在');
+    throw new HttpError(404, t('error.providerNotFound'));
   }
 
   const kind = body.kind === undefined ? stored?.kind : parseKind(body.kind);
-  if (!kind) throw new HttpError(400, '缺少 kind');
+  if (!kind) throw new HttpError(400, t('error.missingKind'));
 
   const baseUrl =
     body.baseUrl === undefined && stored
@@ -402,11 +452,66 @@ function resolveTarget(body: ConnectionBody, store: ProviderStore) {
 
   return {
     stored,
-    providerName: stored?.name ?? '临时配置',
+    providerName: stored?.name ?? t('error.temporaryConfig'),
     kind,
     baseUrl,
     apiKey,
   };
+}
+
+function parsePiAgentConfig(body: PiAgentSettingsBody, store: ProviderStore): PiAgentConfig {
+  const providerId =
+    typeof body.providerId === 'string' && body.providerId.trim()
+      ? body.providerId.trim()
+      : null;
+
+  if (providerId && !store.get(providerId)) {
+    throw new HttpError(400, t('error.piAgentProvider'));
+  }
+
+  // A provider can exist before any model has been saved; keep the partial
+  // selection valid so Global settings does not fail on an empty model list.
+  const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+  const model = providerId && requestedModel
+    ? requireText(requestedModel, 'model', 200)
+    : '';
+  if (
+    providerId &&
+    model &&
+    !store.modelsFor(providerId).some((entry) => entry.name === model)
+  ) {
+    throw new HttpError(400, t('error.piAgentModel'));
+  }
+
+  const rawIds = body.mcpServerIds === undefined ? [] : body.mcpServerIds;
+  if (!Array.isArray(rawIds)) {
+    throw new HttpError(400, t('error.fieldType', { field: 'mcpServerIds', type: 'array' }));
+  }
+  const mcpServerIds: string[] = [];
+  for (const value of rawIds) {
+    if (typeof value !== 'string') {
+      throw new HttpError(400, t('error.fieldType', { field: 'mcpServerIds', type: 'string' }));
+    }
+    const id = value.trim();
+    if (!id) continue;
+    if (!store.getMcpServer(id)) throw new HttpError(400, t('error.piAgentMcp'));
+    if (!mcpServerIds.includes(id)) mcpServerIds.push(id);
+  }
+
+  return { providerId, model, mcpServerIds };
+}
+
+function parsePiAgentHistory(value: unknown): PiAgentHistoryMessage[] {
+  if (!Array.isArray(value)) return [];
+  const result: PiAgentHistoryMessage[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { role?: unknown; content?: unknown };
+    if (record.role !== 'user' && record.role !== 'assistant') continue;
+    if (typeof record.content !== 'string' || !record.content.trim()) continue;
+    result.push({ role: record.role, content: record.content });
+  }
+  return result.slice(-60);
 }
 
 export async function registerApiRoutes(
@@ -430,6 +535,102 @@ export async function registerApiRoutes(
     service: 'models-monitor',
     uptimeSeconds: Math.round(process.uptime()),
   }));
+
+  app.get('/api/pi-agent/settings', async () => ({
+    config: store.getPiAgentConfig(),
+  }));
+
+  app.put<{ Body: PiAgentSettingsBody }>(
+    '/api/pi-agent/settings',
+    { schema: { body: piAgentSettingsSchema } },
+    async (request) => {
+      const config = await store.setPiAgentConfig(
+        parsePiAgentConfig(request.body, store),
+      );
+      return { config };
+    },
+  );
+
+  app.post<{ Body: PiAgentChatBody }>(
+    '/api/pi-agent/chat',
+    { schema: { body: piAgentChatSchema }, bodyLimit: 2 * 1024 * 1024 },
+    async (request, reply) => {
+      const config = store.getPiAgentConfig();
+      if (!config.providerId || !config.model) {
+        throw new HttpError(400, t('piAgent.notConfigured'));
+      }
+      const provider = store.get(config.providerId);
+      if (!provider) throw new HttpError(400, t('error.piAgentProvider'));
+      if (!store.modelsFor(provider.id).some((entry) => entry.name === config.model)) {
+        throw new HttpError(400, t('error.piAgentModel'));
+      }
+
+      const prompt = requireText(request.body.message, 'message', 200_000);
+      const mcpServers = config.mcpServerIds
+        .map((id) => store.getMcpServer(id))
+        .filter((server): server is NonNullable<typeof server> => Boolean(server));
+
+      const controller = new AbortController();
+      let closed = false;
+      let finished = false;
+      const raw = reply.raw;
+      reply.hijack();
+      raw.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      raw.write(': connected\n\n');
+
+      const send = (event: unknown) => {
+        if (closed) return;
+        try {
+          raw.write(`data: ${JSON.stringify(event)}\n\n`);
+        } catch {
+          closed = true;
+          controller.abort();
+        }
+      };
+
+      const handleClose = () => {
+        if (finished) return;
+        closed = true;
+        controller.abort();
+      };
+      raw.on('close', handleClose);
+
+      try {
+        await runPiAgent({
+          provider,
+          modelName: config.model,
+          history: parsePiAgentHistory(request.body.history),
+          prompt,
+          mcpServers,
+          signal: controller.signal,
+          onEvent: send,
+          onMcpCall: async (server, outcome) => {
+            if (store.getMcpServer(server.id)) {
+              await store.recordMcpCall(server.id, server.name, outcome);
+            }
+          },
+        });
+      } catch (error) {
+        send({
+          type: 'error',
+          message: t('piAgent.runFailed', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        });
+      } finally {
+        finished = true;
+        raw.off('close', handleClose);
+        raw.end();
+      }
+
+      return reply;
+    },
+  );
 
   // Built-in capability catalog: no query returns every entry, `q` resolves a
   // provider model ID to its canonical catalog entry (same lookup used by
@@ -461,7 +662,7 @@ export async function registerApiRoutes(
 
   app.get<{ Params: { id: string } }>('/api/providers/:id', async (request) => {
     const provider = store.get(request.params.id);
-    if (!provider) throw new HttpError(404, 'Provider 不存在');
+    if (!provider) throw new HttpError(404, t('error.providerNotFound'));
     return { provider: toPublic(provider) };
   });
 
@@ -497,16 +698,16 @@ export async function registerApiRoutes(
     },
     async (request) => {
       const current = store.get(request.params.id);
-      if (!current) throw new HttpError(404, 'Provider 不存在');
+      if (!current) throw new HttpError(404, t('error.providerNotFound'));
       const updated = await store.update(current.id, parseProviderInput(request.body, current));
-      if (!updated) throw new HttpError(404, 'Provider 不存在');
+      if (!updated) throw new HttpError(404, t('error.providerNotFound'));
       return { provider: toPublic(updated) };
     },
   );
 
   app.delete<{ Params: { id: string } }>('/api/providers/:id', async (request) => {
     const removed = await store.remove(request.params.id);
-    if (!removed) throw new HttpError(404, 'Provider 不存在');
+    if (!removed) throw new HttpError(404, t('error.providerNotFound'));
     return { ok: true };
   });
 
@@ -524,14 +725,14 @@ export async function registerApiRoutes(
     },
     async (request, reply) => {
       const provider = store.get(request.params.id);
-      if (!provider) throw new HttpError(404, 'Provider 不存在');
+      if (!provider) throw new HttpError(404, t('error.providerNotFound'));
 
       const name = requireText(request.body.name, 'name', 200);
       const result = await store.addModel(provider.id, name);
-      if (!result) throw new HttpError(404, 'Provider 不存在');
+      if (!result) throw new HttpError(404, t('error.providerNotFound'));
 
       const updated = store.get(provider.id);
-      if (!updated) throw new HttpError(404, 'Provider 不存在');
+      if (!updated) throw new HttpError(404, t('error.providerNotFound'));
 
       reply.code(result.created ? 201 : 200);
       return {
@@ -544,7 +745,7 @@ export async function registerApiRoutes(
 
   app.delete<{ Params: { id: string } }>('/api/models/:id', async (request) => {
     const removed = await store.removeModel(request.params.id);
-    if (!removed) throw new HttpError(404, '模型记录不存在');
+    if (!removed) throw new HttpError(404, t('error.modelNotFound'));
     return { ok: true };
   });
 
@@ -567,19 +768,19 @@ export async function registerApiRoutes(
     { schema: { body: mcpServerBodySchema } },
     async (request) => {
       const current = store.getMcpServer(request.params.id);
-      if (!current) throw new HttpError(404, 'MCP 服务不存在');
+      if (!current) throw new HttpError(404, t('error.mcpNotFound'));
       const updated = await store.updateMcpServer(
         current.id,
         parseMcpServerInput(request.body),
       );
-      if (!updated) throw new HttpError(404, 'MCP 服务不存在');
+      if (!updated) throw new HttpError(404, t('error.mcpNotFound'));
       return { server: updated };
     },
   );
 
   app.delete<{ Params: { id: string } }>('/api/mcp-servers/:id', async (request) => {
     const removed = await store.removeMcpServer(request.params.id);
-    if (!removed) throw new HttpError(404, 'MCP 服务不存在');
+    if (!removed) throw new HttpError(404, t('error.mcpNotFound'));
     return { ok: true };
   });
 
@@ -588,7 +789,7 @@ export async function registerApiRoutes(
     { schema: { body: mcpTestBodySchema } },
     async (request) => {
       const server = store.getMcpServer(request.params.id);
-      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+      if (!server) throw new HttpError(404, t('error.mcpNotFound'));
 
       const method = requireText(request.body.method, 'method', 100);
       const timeoutMs =
@@ -602,7 +803,7 @@ export async function registerApiRoutes(
         ...(request.body.params !== undefined ? { params: request.body.params } : {}),
       });
       // The server may have been deleted while the call was running.
-      if (!store.getMcpServer(server.id)) throw new HttpError(404, 'MCP 服务已删除');
+      if (!store.getMcpServer(server.id)) throw new HttpError(404, t('error.mcpDeleted'));
       const record = await store.recordMcpCall(server.id, server.name, outcome);
       return { record };
     },
@@ -612,7 +813,7 @@ export async function registerApiRoutes(
     '/api/mcp-servers/:id/history',
     async (request) => {
       const server = store.getMcpServer(request.params.id);
-      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+      if (!server) throw new HttpError(404, t('error.mcpNotFound'));
 
       const requested = Number(request.query.limit);
       const limit = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 20;
@@ -633,7 +834,7 @@ export async function registerApiRoutes(
     '/api/mcp-servers/:id/history',
     async (request) => {
       const server = store.getMcpServer(request.params.id);
-      if (!server) throw new HttpError(404, 'MCP 服务不存在');
+      if (!server) throw new HttpError(404, t('error.mcpNotFound'));
       const removed = await store.clearMcpHistory(server.id);
       return { removed };
     },
@@ -743,7 +944,10 @@ app.post<{ Body: ModelListBody }>(
           return imported;
         } catch (err) {
           if (err instanceof HttpError) {
-            throw new HttpError(400, `第 ${index + 1} 个配置无效：${err.message}`);
+            throw new HttpError(
+              400,
+              t('error.importEntry', { index: index + 1, message: err.message }),
+            );
           }
           throw err;
         }
@@ -773,7 +977,7 @@ app.post<{ Body: ModelListBody }>(
             testedAt: new Date().toISOString(),
             latencyMs: 0,
             model,
-            error: `模型识别为「${type.label}」，当前仅支持对话、向量、重排模型的可用性测试`,
+            error: t('error.testUnsupportedType', { label: type.label }),
           },
           request: null,
           provider: unsupported ? toPublic(unsupported) : null,
@@ -877,7 +1081,9 @@ app.post<{ Body: ModelListBody }>(
         metadata,
         modelsCount: listed.result.models.length,
         listOk: listed.result.ok,
-        listError: listed.result.ok ? null : (listed.result.error ?? '获取模型列表失败'),
+        listError: listed.result.ok
+          ? null
+          : (listed.result.error ?? t('error.listModelsFailed')),
         profile: identifyModel({ model, kind: target.kind, metadata }),
       };
 
@@ -895,7 +1101,7 @@ app.post<{ Body: ModelListBody }>(
       const type = describeModelType(model);
 
       if (type.category !== 'chat' && type.category !== 'reasoning') {
-        throw new HttpError(400, `「${type.label}」暂不支持深度能力探测`);
+        throw new HttpError(400, t('error.deepUnsupportedType', { label: type.label }));
       }
 
       const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined;
@@ -939,8 +1145,8 @@ app.post<{ Body: ModelListBody }>(
           ...(outcome.result.status !== undefined ? { status: outcome.result.status } : {}),
           detail: (
             outcome.result.ok
-              ? (outcome.result.reply ?? 'HTTP 200')
-              : (outcome.result.error ?? '请求失败')
+              ? (outcome.result.reply ?? t('error.http200'))
+              : (outcome.result.error ?? t('error.requestFailed'))
           ).slice(0, 200),
           ...(interpreted.note ? { note: interpreted.note } : {}),
         });
@@ -979,7 +1185,7 @@ app.post<{ Body: ModelListBody }>(
           : undefined;
 
       if (providerId && !store.get(providerId)) {
-        throw new HttpError(404, 'Provider 不存在');
+        throw new HttpError(404, t('error.providerNotFound'));
       }
 
       const removed = await store.clearHistory(providerId);

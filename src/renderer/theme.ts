@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { MessageKey, TFunction } from './messages';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -18,12 +19,12 @@ declare global {
 
 export const THEME_OPTIONS: Array<{
   value: ThemePreference;
-  label: string;
-  description: string;
+  labelKey: MessageKey;
+  descriptionKey: MessageKey;
 }> = [
-  { value: 'light', label: '亮色', description: '明亮、低对比的浅色界面' },
-  { value: 'dark', label: '暗色', description: '黑金暗色主题' },
-  { value: 'system', label: '跟随系统', description: '随系统外观自动切换' },
+  { value: 'light', labelKey: 'theme.light', descriptionKey: 'theme.lightDesc' },
+  { value: 'dark', labelKey: 'theme.dark', descriptionKey: 'theme.darkDesc' },
+  { value: 'system', labelKey: 'theme.system', descriptionKey: 'theme.systemDesc' },
 ];
 
 function isThemePreference(value: unknown): value is ThemePreference {
@@ -53,8 +54,9 @@ export function resolveTheme(
   return preference;
 }
 
-export function themeLabel(preference: ThemePreference): string {
-  return THEME_OPTIONS.find((option) => option.value === preference)?.label ?? '暗色';
+export function themeLabel(preference: ThemePreference, t: TFunction): string {
+  const option = THEME_OPTIONS.find((entry) => entry.value === preference);
+  return option ? t(option.labelKey) : t('theme.dark');
 }
 
 export function useTheme() {

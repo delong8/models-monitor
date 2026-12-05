@@ -3,6 +3,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.js';
+import { parseAcceptLanguage, runWithLanguage, t } from './i18n.js';
 import { registerApiRoutes } from './routes/api.js';
 import { ProviderStore } from './store.js';
 
@@ -11,6 +12,33 @@ export interface AppOptions {
   logger?: boolean;
   /** Renderer assets. Electron passes the unpacked resources directory. */
   webDir?: string;
+}
+
+function validationDetail(error: FastifyError): string {
+  const issue = error.validation?.[0];
+  if (!issue) return error.message;
+
+  const path = issue.instancePath.replace(/^\//, '').replace(/\//g, '.');
+  const field = path || 'body';
+  const params = issue.params as Record<string, unknown>;
+
+  if (issue.keyword === 'required') {
+    const missing = typeof params.missingProperty === 'string' ? params.missingProperty : '';
+    return t('error.required', { field: path ? `${path}.${missing}` : missing });
+  }
+  if (issue.keyword === 'type') {
+    return t('error.fieldType', { field, type: String(params.type ?? '') });
+  }
+  if (issue.keyword === 'enum') {
+    const values = Array.isArray(params.allowedValues) ? params.allowedValues.join(' / ') : '';
+    return t('error.fieldEnum', { field, values });
+  }
+  if (issue.keyword === 'additionalProperties') {
+    return t('error.unexpectedField', {
+      field: String(params.additionalProperty ?? field),
+    });
+  }
+  return issue.message ?? error.message;
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
@@ -25,6 +53,12 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     options.dataDir ?? process.env.DATA_DIR ?? 'data',
   );
 
+  // Every request runs inside the language negotiated from Accept-Language so
+  // helpers deep in the call stack can localize diagnostics without threading it.
+  app.addHook('onRequest', (request, _reply, done) => {
+    runWithLanguage(parseAcceptLanguage(request.headers['accept-language']), done);
+  });
+
   // Must be set before routes are registered: Fastify snapshots the handler
   // into each route's context at registration time.
   app.setErrorHandler((error, request, reply) => {
@@ -34,8 +68,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
 
     const fastifyError = error as FastifyError;
     if (fastifyError.validation) {
-      const detail = fastifyError.message.replace(/^body\//, '');
-      return reply.code(400).send({ error: `参数不合法：${detail}` });
+      const detail = validationDetail(fastifyError);
+      return reply.code(400).send({ error: t('error.invalidBody', { detail }) });
     }
 
     request.log.error({ err: error }, 'request failed');
@@ -47,7 +81,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
         : 500;
     return reply
       .code(status)
-      .send({ error: status === 500 ? '服务内部错误' : fastifyError.message });
+      .send({ error: status === 500 ? t('error.internal') : fastifyError.message });
+  });
+
+  app.setNotFoundHandler((_request, reply) => {
+    return reply.code(404).send({ error: t('error.notFound') });
   });
 
   await mkdir(webDir, { recursive: true });

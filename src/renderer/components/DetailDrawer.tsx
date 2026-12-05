@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { TestRecord } from '../types';
 import { buildCurl, copyText, formatTime, prettyJson, providerKindLabel } from '../utils';
+import { useI18n } from '../i18n';
 
 interface DetailDrawerProps {
   record: TestRecord;
@@ -37,6 +38,7 @@ function buildRawResponse(record: TestRecord): string | null {
 }
 
 export function DetailDrawer(props: DetailDrawerProps) {
+  const { t } = useI18n();
   const { record } = props;
   const [copied, setCopied] = useState(false);
   const raw = props.mode === 'raw';
@@ -44,7 +46,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const copyCurl = async () => {
     const command = buildCurl(record);
     if (!command) {
-      props.notify('该记录没有保存请求信息，无法生成 cURL', 'warn');
+      props.notify(t('detail.noRequestInfo'), 'warn');
       return;
     }
 
@@ -53,14 +55,14 @@ export function DetailDrawer(props: DetailDrawerProps) {
     );
     const ok = await copyText(command);
     if (!ok) {
-      props.notify('复制失败，请切换到「原始报文」手动复制', 'error');
+      props.notify(t('detail.copyFailed'), 'error');
       return;
     }
 
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
     props.notify(
-      masked ? '已复制 cURL（API Key 已脱敏，请替换后再执行）' : '已复制 cURL 命令',
+      masked ? t('detail.copiedMasked') : t('detail.copiedCurl'),
       'ok',
     );
   };
@@ -77,12 +79,12 @@ export function DetailDrawer(props: DetailDrawerProps) {
       <aside className="drawer-panel">
         <div className="drawer-head">
           <div>
-            <h2 id="drawer-title">请求详情</h2>
+            <h2 id="drawer-title">{t('detail.title')}</h2>
             <p id="drawer-sub" className="drawer-sub">
               {record.providerName} ·{' '}
               {record.type === 'model-list'
                 ? 'GET /models'
-                : (record.model ?? record.result?.model ?? '未知模型')}{' '}
+                : (record.model ?? record.result?.model ?? t('common.unknown'))}{' '}
               · {formatTime(record.result?.testedAt)}
             </p>
           </div>
@@ -91,12 +93,12 @@ export function DetailDrawer(props: DetailDrawerProps) {
               id="btn-copy-curl"
               className="btn btn-sm"
               type="button"
-              title="按记录生成 cURL 命令"
+              title={t('detail.copyCurlTitle')}
               onClick={copyCurl}
             >
-              {copied ? '已复制' : '复制 cURL'}
+              {copied ? t('detail.copied') : t('detail.copyCurl')}
             </button>
-            <div className="segmented" role="group" aria-label="展示模式">
+            <div className="segmented" role="group" aria-label={t('detail.modeAria')}>
               <button
                 id="mode-structured"
                 className={raw ? '' : 'active'}
@@ -104,7 +106,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 aria-pressed={!raw}
                 onClick={() => props.onModeChange('structured')}
               >
-                结构化
+                {t('detail.modeStructured')}
               </button>
               <button
                 id="mode-raw"
@@ -113,7 +115,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 aria-pressed={raw}
                 onClick={() => props.onModeChange('raw')}
               >
-                原始报文
+                {t('detail.modeRaw')}
               </button>
             </div>
             <button
@@ -122,7 +124,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
               type="button"
               onClick={props.onClose}
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
         </div>
@@ -139,6 +141,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
 }
 
 function StructuredView({ record }: { record: TestRecord }) {
+  const { t } = useI18n();
   const result = record.result ?? {};
   const request = record.request;
   const isModelList = record.type === 'model-list';
@@ -147,20 +150,26 @@ function StructuredView({ record }: { record: TestRecord }) {
     <span key="status" className={result.ok ? 'ok-badge' : 'fail-badge'}>
       {result.ok
         ? isModelList
-          ? '✓ 模型列表获取成功'
-          : '✓ 连通正常'
+          ? t('detail.modelListOk')
+          : t('detail.ok')
         : isModelList
-          ? '✕ 模型列表获取失败'
-          : '✕ 连接失败'}
+          ? t('detail.modelListFail')
+          : t('detail.fail')}
     </span>,
     result.status ? <span key="http">HTTP {Number(result.status)}</span> : null,
     <span key="latency">{Number(result.latencyMs) || 0} ms</span>,
-    isModelList ? <span key="count">{result.models?.length ?? 0} 个模型</span> : null,
+    isModelList ? (
+      <span key="count">{t('detail.modelsCount', { count: result.models?.length ?? 0 })}</span>
+    ) : null,
   ].filter(Boolean);
 
   const usageItems = [
-    result.usage?.inputTokens !== undefined ? `输入 ${result.usage.inputTokens} tokens` : '',
-    result.usage?.outputTokens !== undefined ? `输出 ${result.usage.outputTokens} tokens` : '',
+    result.usage?.inputTokens !== undefined
+      ? t('detail.inputTokens', { count: result.usage.inputTokens })
+      : '',
+    result.usage?.outputTokens !== undefined
+      ? t('detail.outputTokens', { count: result.usage.outputTokens })
+      : '',
   ].filter(Boolean);
 
   const requestHeaders = Object.entries(request?.headers ?? {}).map(([name, value]) => (
@@ -182,7 +191,7 @@ function StructuredView({ record }: { record: TestRecord }) {
   return (
     <>
       <section className="detail-section">
-        <h3>结果</h3>
+        <h3>{t('detail.result')}</h3>
         <div className="detail-status">
           {statusItems}
           {usageItems.length > 0 ? <span>{usageItems.join(' · ')}</span> : null}
@@ -190,34 +199,34 @@ function StructuredView({ record }: { record: TestRecord }) {
         {result.ok ? (
           <pre className="detail-block">
             {isModelList
-              ? (result.models ?? []).join('\n') || '（空列表）'
+              ? (result.models ?? []).join('\n') || t('detail.emptyList')
               : (result.reply ?? '')}
           </pre>
         ) : (
-          <pre className="detail-block error">{result.error ?? '未知错误'}</pre>
+          <pre className="detail-block error">{result.error ?? t('common.unknownError')}</pre>
         )}
       </section>
 
       {request ? (
         <>
           <section className="detail-section">
-            <h3>请求</h3>
+            <h3>{t('detail.request')}</h3>
             <dl className="detail-grid">
-              <dt>方法 · 协议</dt>
+              <dt>{t('detail.methodProtocol')}</dt>
               <dd>
                 {request.method} · {providerKindLabel(request.kind)}
               </dd>
-              <dt>URL</dt>
+              <dt>{t('detail.url')}</dt>
               <dd>{request.url}</dd>
-              <dt>Base URL</dt>
+              <dt>{t('detail.baseUrl')}</dt>
               <dd>{request.baseUrl}</dd>
               {request.model !== undefined ? (
                 <>
-                  <dt>模型</dt>
+                  <dt>{t('detail.model')}</dt>
                   <dd>{request.model}</dd>
                 </>
               ) : null}
-              <dt>超时</dt>
+              <dt>{t('detail.timeout')}</dt>
               <dd>{Number(request.timeoutMs) || 0} ms</dd>
               {request.maxTokens !== undefined ? (
                 <>
@@ -225,26 +234,26 @@ function StructuredView({ record }: { record: TestRecord }) {
                   <dd>{Number(request.maxTokens) || 0}</dd>
                 </>
               ) : null}
-              <dt>认证</dt>
-              <dd>{request.hasApiKey ? '已携带 API Key（脱敏显示）' : '未携带 API Key'}</dd>
+              <dt>{t('detail.auth')}</dt>
+              <dd>{request.hasApiKey ? t('detail.authWithKey') : t('detail.authWithoutKey')}</dd>
             </dl>
           </section>
 
           <section className="detail-section">
-            <h3>请求头</h3>
+            <h3>{t('detail.requestHeaders')}</h3>
             <div className="detail-headers">{requestHeaders}</div>
           </section>
 
           {request.prompt !== undefined ? (
             <section className="detail-section">
-              <h3>提示词</h3>
+              <h3>{t('detail.prompt')}</h3>
               <pre className="detail-block">{request.prompt}</pre>
             </section>
           ) : null}
 
           {request.body !== undefined ? (
             <section className="detail-section">
-              <h3>请求体（实际发送）</h3>
+              <h3>{t('detail.requestBody')}</h3>
               <pre className="detail-block">{JSON.stringify(request.body, null, 2)}</pre>
             </section>
           ) : null}
@@ -253,58 +262,64 @@ function StructuredView({ record }: { record: TestRecord }) {
             <>
               {responseHeaders.length > 0 ? (
                 <section className="detail-section">
-                  <h3>响应头</h3>
+                  <h3>{t('detail.responseHeaders')}</h3>
                   <div className="detail-headers">{responseHeaders}</div>
                 </section>
               ) : null}
               <section className="detail-section">
-                <h3>响应原文{result.responseTruncated ? '（超过 256KB，已截断）' : ''}</h3>
+                <h3>
+                  {t('detail.responseBody')}
+                  {result.responseTruncated ? t('detail.responseTruncated') : ''}
+                </h3>
                 {result.responseBody ? (
                   <pre className="detail-block">{prettyJson(result.responseBody)}</pre>
                 ) : (
-                  <p className="detail-note">响应体为空。</p>
+                  <p className="detail-note">{t('detail.responseBodyEmpty')}</p>
                 )}
               </section>
             </>
           ) : (
             <section className="detail-section">
-              <h3>响应</h3>
-              <p className="detail-note">该记录未保存响应头与响应原文（旧版本）。</p>
+              <h3>{t('detail.response')}</h3>
+              <p className="detail-note">{t('detail.noResponseSaved')}</p>
             </section>
           )}
         </>
       ) : (
-        <p className="detail-note">该记录来自旧版本，未保存完整请求 / 响应内容。</p>
+        <p className="detail-note">{t('detail.oldRecord')}</p>
       )}
     </>
   );
 }
 
 function RawView({ record }: { record: TestRecord }) {
+  const { t } = useI18n();
   const rawRequest = buildRawRequest(record);
   const rawResponse = buildRawResponse(record);
 
   return (
     <>
       <section className="detail-section">
-        <h3>原始请求</h3>
+        <h3>{t('detail.rawRequest')}</h3>
         {rawRequest ? (
           <pre className="detail-block raw">{rawRequest}</pre>
         ) : (
-          <p className="detail-note">该记录未保存请求信息。</p>
+          <p className="detail-note">{t('detail.noRequestSaved')}</p>
         )}
-        <p className="detail-note">请求头中的 API Key 已脱敏显示。</p>
+        <p className="detail-note">{t('detail.maskedNote')}</p>
       </section>
 
       <section className="detail-section">
-        <h3>原始响应</h3>
+        <h3>{t('detail.rawResponse')}</h3>
         {rawResponse ? (
           <pre className="detail-block raw">{rawResponse}</pre>
         ) : (
-          <p className="detail-note">{record.result?.error ?? '未收到响应（请求可能未发出或超时）。'}</p>
+          <p className="detail-note">
+            {record.result?.error ?? t('detail.noResponse')}
+          </p>
         )}
         {record.result?.responseTruncated ? (
-          <p className="detail-note">响应体超过 256KB，已截断。</p>
+          <p className="detail-note">{t('detail.truncatedNote')}</p>
         ) : null}
       </section>
     </>

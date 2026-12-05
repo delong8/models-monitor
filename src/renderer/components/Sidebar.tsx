@@ -1,6 +1,8 @@
 import { useRef } from 'react';
 import type { McpServerConfig, PublicProvider } from '../types';
 import { formatRelative, providerKindLabel } from '../utils';
+import { useI18n } from '../i18n';
+import { languageLabel, type TFunction } from '../messages';
 
 type SidebarTab = 'providers' | 'mcp';
 
@@ -30,6 +32,9 @@ interface SidebarProps {
   onDeleteMcp: (id: string) => void;
   themeLabel: string;
   onOpenSettings: () => void;
+  piAgentSummary: string;
+  piAgentConfigured: boolean;
+  onOpenPiAgent: () => void;
 }
 
 function statusClass(provider: PublicProvider, checking: boolean): string {
@@ -104,15 +109,19 @@ const TRANSPORT_LABEL: Record<McpServerConfig['transport'], string> = {
   http: 'HTTP',
 };
 
-function mcpSummary(server: McpServerConfig): string {
+function mcpSummary(server: McpServerConfig, t: TFunction): string {
   if (server.transport === 'stdio') {
-    return [server.command, ...server.args].filter(Boolean).join(' ') || '未填写启动命令';
+    return (
+      [server.command, ...server.args].filter(Boolean).join(' ') ||
+      t('sidebar.notFilledCommand')
+    );
   }
-  return server.url || '未填写服务 URL';
+  return server.url || t('sidebar.notFilledUrl');
 }
 
 export function Sidebar(props: SidebarProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const { t, language } = useI18n();
 
   return (
     <aside className="panel providers-panel">
@@ -122,11 +131,11 @@ export function Sidebar(props: SidebarProps) {
         </div>
         <div className="brand-text">
           <h1>Models Monitor</h1>
-          <p>Provider 配置 · 大模型连通性检测</p>
+          <p>{t('sidebar.brandSubtitle')}</p>
         </div>
       </div>
 
-      <div className="sidebar-tabs" role="tablist" aria-label="侧栏内容">
+      <div className="sidebar-tabs" role="tablist" aria-label={t('sidebar.tabsAria')}>
         <button
           id="tab-providers"
           className={`sidebar-tab${props.tab === 'providers' ? ' active' : ''}`}
@@ -137,7 +146,7 @@ export function Sidebar(props: SidebarProps) {
           data-sidebar-tab="providers"
           onClick={() => props.onTabChange('providers')}
         >
-          Providers
+          {t('sidebar.providers')}
           <span id="provider-count" className="tab-count">
             {props.providers.length}
           </span>
@@ -179,7 +188,7 @@ export function Sidebar(props: SidebarProps) {
                     key={provider.id}
                     className={`provider-item${provider.id === props.selectedId ? ' selected' : ''}`}
                     data-id={provider.id}
-                    title="查看模型与请求记录"
+                    title={t('sidebar.viewModels')}
                     onClick={() => props.onSelect(provider.id)}
                     onDoubleClick={() => props.onEdit(provider.id)}
                   >
@@ -187,20 +196,22 @@ export function Sidebar(props: SidebarProps) {
                     <span className="provider-meta">
                       <strong>{provider.name}</strong>
                       <span>
-                        {protocol} · {provider.models.length} 个模型
+                        {protocol} · {t('sidebar.modelsCount', { count: provider.models.length })}
                       </span>
                     </span>
                     <span className="provider-side">
                       <em>{check ? `${check.latencyMs} ms` : ''}</em>
-                      <small>{check ? formatRelative(check.checkedAt) : '未检测'}</small>
+                      <small>
+                        {check ? formatRelative(check.checkedAt) : t('sidebar.notChecked')}
+                      </small>
                     </span>
                     <span className="provider-actions">
                       <button
                         className="provider-action"
                         type="button"
                         data-edit-provider={provider.id}
-                        title="编辑 Provider 配置"
-                        aria-label="编辑 Provider 配置"
+                        title={t('sidebar.editProvider')}
+                        aria-label={t('sidebar.editProvider')}
                         onClick={(event) => {
                           event.stopPropagation();
                           props.onEdit(provider.id);
@@ -212,8 +223,8 @@ export function Sidebar(props: SidebarProps) {
                         className="provider-action danger"
                         type="button"
                         data-delete-provider={provider.id}
-                        title="删除 Provider"
-                        aria-label="删除 Provider"
+                        title={t('sidebar.deleteProvider')}
+                        aria-label={t('sidebar.deleteProvider')}
                         onClick={(event) => {
                           event.stopPropagation();
                           props.onDelete(provider.id);
@@ -228,44 +239,47 @@ export function Sidebar(props: SidebarProps) {
             </ul>
           ) : (
             <div id="list-empty" className="empty-state">
-              <p>还没有配置 Provider。</p>
-              <p className="muted">点击下方「新建 Provider」开始。</p>
+              <p>{t('sidebar.noProviders')}</p>
+              <p className="muted">{t('sidebar.noProvidersHint')}</p>
             </div>
           )}
 
           <div className="sidebar-actions">
             <button id="btn-new" className="btn btn-primary" type="button" onClick={props.onNew}>
-              ＋ 新建 Provider
+              {t('sidebar.newProvider')}
             </button>
             <div className="sidebar-actions-row">
               <button
                 id="btn-export"
                 className="btn btn-sm"
                 type="button"
-                title="把全部 Provider 配置导出为 JSON 文件（包含 API Key）"
+                title={t('sidebar.exportTitle')}
                 onClick={props.onExport}
               >
-                导出配置
+                {t('sidebar.export')}
               </button>
               <button
                 id="btn-import"
                 className="btn btn-sm"
                 type="button"
-                title="从 JSON 配置文件导入 Provider"
+                title={t('sidebar.importTitle')}
                 onClick={() => fileInput.current?.click()}
               >
-                导入配置
+                {t('sidebar.import')}
               </button>
               <button
                 id="btn-test-all"
                 className="btn btn-sm"
                 type="button"
-                title="检测所有 Provider 的连通性"
+                title={t('sidebar.testAllTitle')}
                 onClick={props.onTestAll}
               >
                 {props.checkingAll
-                  ? `检测中 ${props.checkingAll.current}/${props.checkingAll.total}`
-                  : '检测全部'}
+                  ? t('sidebar.checking', {
+                      current: props.checkingAll.current,
+                      total: props.checkingAll.total,
+                    })
+                  : t('sidebar.testAll')}
               </button>
             </div>
             <input
@@ -291,16 +305,16 @@ export function Sidebar(props: SidebarProps) {
         >
           {props.mcpError ? (
             <div id="mcp-load-error" className="mcp-error">
-              <span>加载 MCP 配置失败：{props.mcpError}</span>
+              <span>{t('sidebar.mcpLoadFailed', { error: props.mcpError })}</span>
               <button className="link-btn" type="button" onClick={props.onRetryMcp}>
-                重试
+                {t('common.retry')}
               </button>
             </div>
           ) : null}
 
           {props.mcpLoading ? (
             <div id="mcp-loading" className="empty-state">
-              <p>正在加载 MCP 配置…</p>
+              <p>{t('sidebar.loadingMcp')}</p>
             </div>
           ) : props.mcpServers.length > 0 ? (
             <ul id="mcp-list" className="provider-list mcp-list">
@@ -309,7 +323,7 @@ export function Sidebar(props: SidebarProps) {
                   key={server.id}
                   className={`mcp-item${server.id === props.selectedMcpId ? ' selected' : ''}`}
                   data-mcp-id={server.id}
-                  title="查看 MCP 信息与调用记录"
+                  title={t('sidebar.viewMcp')}
                   onClick={() => props.onSelectMcp(server.id)}
                   onDoubleClick={() => props.onEditMcp(server)}
                 >
@@ -318,15 +332,19 @@ export function Sidebar(props: SidebarProps) {
                   </span>
                   <span className="provider-meta">
                     <strong>{server.name}</strong>
-                    <span>{server.description ? `${server.description} · ${mcpSummary(server)}` : mcpSummary(server)}</span>
+                    <span>
+                      {server.description
+                        ? `${server.description} · ${mcpSummary(server, t)}`
+                        : mcpSummary(server, t)}
+                    </span>
                   </span>
                   <span className="provider-actions">
                     <button
                       className="provider-action"
                       type="button"
                       data-edit-mcp={server.id}
-                      title="编辑 MCP 配置"
-                      aria-label="编辑 MCP 配置"
+                      title={t('sidebar.editMcp')}
+                      aria-label={t('sidebar.editMcp')}
                       onClick={(event) => {
                         event.stopPropagation();
                         props.onEditMcp(server);
@@ -338,8 +356,8 @@ export function Sidebar(props: SidebarProps) {
                       className="provider-action danger"
                       type="button"
                       data-delete-mcp={server.id}
-                      title="删除 MCP 配置"
-                      aria-label="删除 MCP 配置"
+                      title={t('sidebar.deleteMcp')}
+                      aria-label={t('sidebar.deleteMcp')}
                       onClick={(event) => {
                         event.stopPropagation();
                         props.onDeleteMcp(server.id);
@@ -353,8 +371,8 @@ export function Sidebar(props: SidebarProps) {
             </ul>
           ) : props.mcpError ? null : (
             <div id="mcp-empty" className="empty-state">
-              <p>还没有配置 MCP 服务。</p>
-              <p className="muted">点击下方「新建 MCP 服务」开始。</p>
+              <p>{t('sidebar.noMcp')}</p>
+              <p className="muted">{t('sidebar.noMcpHint')}</p>
             </div>
           )}
 
@@ -365,11 +383,29 @@ export function Sidebar(props: SidebarProps) {
               type="button"
               onClick={props.onNewMcp}
             >
-              ＋ 新建 MCP 服务
+              {t('sidebar.newMcp')}
             </button>
           </div>
         </div>
       )}
+
+      <div className="sidebar-agent">
+        <button
+          id="btn-pi-agent"
+          className={`sidebar-settings sidebar-pi-agent${props.piAgentConfigured ? ' configured' : ''}`}
+          type="button"
+          onClick={props.onOpenPiAgent}
+          title={props.piAgentSummary}
+        >
+          <span className="pi-agent-mark" aria-hidden="true">
+            π
+          </span>
+          <span className="sidebar-settings-label">{t('piAgent.button')}</span>
+          <span className="sidebar-settings-theme pi-agent-summary">
+            {props.piAgentSummary}
+          </span>
+        </button>
+      </div>
 
       <div className="sidebar-global">
         <button
@@ -379,8 +415,10 @@ export function Sidebar(props: SidebarProps) {
           onClick={props.onOpenSettings}
         >
           <SettingsIcon />
-          <span className="sidebar-settings-label">全局设置</span>
-          <span className="sidebar-settings-theme">{props.themeLabel}</span>
+          <span className="sidebar-settings-label">{t('sidebar.globalSettings')}</span>
+          <span className="sidebar-settings-theme">
+            {props.themeLabel} · {languageLabel(language)}
+          </span>
         </button>
       </div>
     </aside>

@@ -5,6 +5,7 @@ import type {
   McpHandshake,
   McpServerConfig,
 } from '../types.js';
+import { t } from '../i18n.js';
 
 const MAX_RESPONSE_BODY_CHARS = 256 * 1024;
 const CLIENT_INFO = { name: 'models-monitor', version: '1.0.0' };
@@ -39,7 +40,7 @@ interface JsonRpcRequest {
 }
 
 function rpcErrorMessage(response: JsonRpcResponse | undefined): string | null {
-  if (!response) return '未收到 JSON-RPC 响应';
+  if (!response) return t('mcp.noRpcResponse');
   if (!response.error) return null;
   if (typeof response.error === 'string') return response.error;
   return response.error.message || JSON.stringify(response.error);
@@ -217,7 +218,7 @@ async function postJsonRpc(
     };
   } catch (err) {
     if (controller.signal.aborted) {
-      throw new Error(`请求超时（${timeoutMs} ms）`);
+      throw new Error(t('mcp.requestTimeout', { ms: timeoutMs }));
     }
     throw err;
   } finally {
@@ -242,21 +243,16 @@ function httpRequestDetail(
 
 function httpStatusError(action: string, exchange: HttpExchange): string {
   if (exchange.status === 405) {
-    const allow = exchange.headers.allow ? '，Allow: ' + exchange.headers.allow : '';
-    return (
-      action +
-      '失败（HTTP 405' +
-      allow +
-      '）：该地址不接受 POST，可能是 SSE 端点；请将传输方式改为 SSE。'
-    );
+    const allow = exchange.headers.allow
+      ? t('mcp.allow', { allow: exchange.headers.allow })
+      : '';
+    return t('mcp.http405', { action, allow });
   }
-  return (
-    action +
-    '失败（HTTP ' +
-    exchange.status +
-    '）：' +
-    (exchange.rawBody.slice(0, 300) || '空响应')
-  );
+  return t('mcp.httpFailure', {
+    action,
+    status: exchange.status,
+    detail: exchange.rawBody.slice(0, 300) || t('mcp.emptyResponse'),
+  });
 }
 
 async function testHttp(
@@ -310,8 +306,8 @@ async function testHttp(
     if (!handshake.ok) {
       error =
         initExchange.status >= 200 && initExchange.status < 300
-          ? (initError ?? httpStatusError('initialize ', initExchange))
-          : httpStatusError('initialize ', initExchange);
+          ? (initError ?? httpStatusError(t('mcp.action.initialize'), initExchange))
+          : httpStatusError(t('mcp.action.initialize'), initExchange);
       finalExchange = initExchange;
       finalRequest = initialize;
       finalHeaders = baseHeaders;
@@ -354,7 +350,7 @@ async function testHttp(
       finalHeaders = sessionHeaders;
       if (rpcError) error = rpcError;
       else if (exchange.status < 200 || exchange.status >= 300) {
-        error = httpStatusError('调用', exchange);
+        error = httpStatusError(t('mcp.action.call'), exchange);
       }
     }
   } catch (err) {
@@ -492,7 +488,7 @@ function createSseChannel(body: SseBody): SseChannel {
             return;
           }
           if (done) {
-            reject(new Error('SSE 连接已关闭（' + description + '）'));
+            reject(new Error(t('mcp.sseClosed', { description })));
             return;
           }
           waiters.add(check);
@@ -533,7 +529,7 @@ async function waitForSseResponse(
     return parseMessages(candidate.data).some((message) => message.id === id);
   }, description);
   const response = pickResponse(parseMessages(event.data), id);
-  if (!response) throw new Error('未收到 ' + description + ' 的 JSON-RPC 响应');
+  if (!response) throw new Error(t('mcp.sseNoResponse', { description }));
   return response;
 }
 
@@ -583,17 +579,20 @@ async function testSse(
     if (stream.status < 200 || stream.status >= 300 || !stream.body) {
       const detail = await stream.text().catch(() => '');
       throw new Error(
-        'SSE 连接失败（HTTP ' + stream.status + '）：' + (detail.slice(0, 300) || '空响应'),
+        t('mcp.sseConnectFailed', {
+          status: stream.status,
+          detail: detail.slice(0, 300) || t('mcp.emptyResponse'),
+        }),
       );
     }
 
     const channel = createSseChannel(stream.body);
     const endpointEvent = await channel.next(
       (event) => event.event === 'endpoint',
-      '等待 endpoint 事件',
+      t('probe.note.waitEndpoint'),
     );
     const endpoint = endpointEvent.data.trim();
-    if (!endpoint) throw new Error('SSE endpoint 事件未提供消息端点');
+    if (!endpoint) throw new Error(t('mcp.endpointMissing'));
     endpointUrl = new URL(endpoint, stream.url || server.url).toString();
 
     const initialize = initRequest();
@@ -607,10 +606,10 @@ async function testSse(
     postStatus = initPost.status;
     if (initPost.status < 200 || initPost.status >= 300) {
       throw new Error(
-        'initialize 失败（HTTP ' +
-          initPost.status +
-          '）：' +
-          (initPost.rawBody.slice(0, 300) || '空响应'),
+        t('mcp.initializeFailed', {
+          status: initPost.status,
+          detail: initPost.rawBody.slice(0, 300) || t('mcp.emptyResponse'),
+        }),
       );
     }
 
@@ -657,10 +656,10 @@ async function testSse(
       postStatus = exchange.status;
       if (exchange.status < 200 || exchange.status >= 300) {
         throw new Error(
-          '调用失败（HTTP ' +
-            exchange.status +
-            '）：' +
-            (exchange.rawBody.slice(0, 300) || '空响应'),
+          t('mcp.callFailed', {
+            status: exchange.status,
+            detail: exchange.rawBody.slice(0, 300) || t('mcp.emptyResponse'),
+          }),
         );
       }
 
@@ -671,7 +670,7 @@ async function testSse(
     }
   } catch (err) {
     error = timedOut
-      ? '请求超时（' + timeoutMs + ' ms）'
+      ? t('mcp.requestTimeout', { ms: timeoutMs })
       : err instanceof Error
         ? err.message
         : String(err);
@@ -799,7 +798,7 @@ async function testStdio(
     };
 
     const timer = setTimeout(
-      () => finish(false, `调用超时（${timeoutMs} ms）`),
+      () => finish(false, t('mcp.callTimeout', { ms: timeoutMs })),
       timeoutMs,
     );
 
@@ -809,7 +808,7 @@ async function testStdio(
 
     const request = (id: number, method: string, params: unknown) =>
       new Promise<JsonRpcResponse>((resolveRequest, rejectRequest) => {
-        if (settled) return rejectRequest(new Error('调用已结束'));
+        if (settled) return rejectRequest(new Error(t('mcp.callEnded')));
         const payload = buildRequest(id, method, params);
         finalRequest = payload;
         pending.set(id, { resolve: resolveRequest });
@@ -823,7 +822,7 @@ async function testStdio(
       });
 
     child.on('error', (err) => {
-      finish(false, `无法启动命令：${err.message}`);
+      finish(false, t('mcp.spawnFailed', { message: err.message }));
     });
 
     child.on('exit', (code, signal) => {
@@ -831,7 +830,10 @@ async function testStdio(
       const detail = stderr.trim().split(/\r?\n/).slice(-4).join('\n');
       finish(
         false,
-        `MCP 进程已退出（${signal ?? `code ${code}`}）${detail ? `：${detail}` : ''}`,
+        t('mcp.processExited', {
+          status: signal ?? `code ${code}`,
+          detail: detail ? t('mcp.detailSuffix', { detail }) : '',
+        }),
       );
     });
 

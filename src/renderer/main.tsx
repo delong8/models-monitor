@@ -1,8 +1,13 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { I18nProvider } from './i18n';
 import './styles.css';
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Missing #root element');
 
-createRoot(container).render(<App />);
+createRoot(container).render(
+  <I18nProvider>
+    <App />
+  </I18nProvider>,
+);

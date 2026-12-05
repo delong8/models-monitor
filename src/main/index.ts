@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { buildApp } from '../server/app.js';
 
 type ThemePreference = 'light' | 'dark' | 'system';
+type LanguagePreference = 'zh-CN' | 'en' | 'system';
 
 interface DesktopSettings {
   theme?: ThemePreference;
+  language?: LanguagePreference;
 }
 
 const THEME_VALUES: readonly ThemePreference[] = ['light', 'dark', 'system'];
+const LANGUAGE_VALUES: readonly LanguagePreference[] = ['zh-CN', 'en', 'system'];
 
 const devUrl = process.env.ELECTRON_DEV_URL?.trim() ?? '';
 const gotLock = app.requestSingleInstanceLock();
@@ -21,6 +24,7 @@ let server: FastifyInstance | null = null;
 let baseUrl = '';
 let settingsFile = '';
 let currentTheme: ThemePreference = 'dark';
+let currentLanguage: LanguagePreference = 'zh-CN';
 let settingsWriteQueue: Promise<void> = Promise.resolve();
 let quitting = false;
 
@@ -28,10 +32,17 @@ function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === 'string' && (THEME_VALUES as readonly string[]).includes(value);
 }
 
+function isLanguagePreference(value: unknown): value is LanguagePreference {
+  return typeof value === 'string' && (LANGUAGE_VALUES as readonly string[]).includes(value);
+}
+
 async function readSettings(file: string): Promise<DesktopSettings> {
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8')) as DesktopSettings;
-    return isThemePreference(parsed.theme) ? { theme: parsed.theme } : {};
+    return {
+      ...(isThemePreference(parsed.theme) ? { theme: parsed.theme } : {}),
+      ...(isLanguagePreference(parsed.language) ? { language: parsed.language } : {}),
+    };
   } catch {
     return {};
   }
@@ -73,7 +84,7 @@ async function startServer(): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-async function createWindow(theme: ThemePreference): Promise<void> {
+async function createWindow(theme: ThemePreference, language: LanguagePreference): Promise<void> {
   const effectiveTheme =
     theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme;
   const window = new BrowserWindow({
@@ -91,7 +102,7 @@ async function createWindow(theme: ThemePreference): Promise<void> {
       devTools: !app.isPackaged,
       spellcheck: false,
       preload: path.join(path.dirname(fileURLToPath(import.meta.url)), 'preload.cjs'),
-      additionalArguments: [`--mm-theme=${theme}`],
+      additionalArguments: [`--mm-theme=${theme}`, `--mm-language=${language}`],
     },
   });
   mainWindow = window;
@@ -142,10 +153,23 @@ async function bootstrap(): Promise<void> {
     return true;
   });
 
+  ipcMain.handle('language:set', async (_event, value: unknown) => {
+    if (!isLanguagePreference(value)) throw new Error('无效的语言设置');
+    settings.language = value;
+    currentLanguage = value;
+    const snapshot: DesktopSettings = { ...settings };
+    settingsWriteQueue = settingsWriteQueue
+      .catch(() => undefined)
+      .then(() => writeSettings(settingsFile, snapshot));
+    await settingsWriteQueue;
+    return true;
+  });
+
   currentTheme = settings.theme ?? 'dark';
+  currentLanguage = settings.language ?? 'zh-CN';
   nativeTheme.themeSource = currentTheme;
   baseUrl = devUrl || (await startServer());
-  await createWindow(currentTheme);
+  await createWindow(currentTheme, currentLanguage);
 }
 
 function fail(error: unknown): void {
@@ -169,7 +193,7 @@ if (!gotLock) {
 
   app.on('activate', () => {
     if (baseUrl && BrowserWindow.getAllWindows().length === 0) {
-      void createWindow(currentTheme).catch(fail);
+      void createWindow(currentTheme, currentLanguage).catch(fail);
     }
   });
 

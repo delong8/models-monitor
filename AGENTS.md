@@ -20,10 +20,10 @@ Electron desktop app for configuring LLM providers over OpenAI Chat Completions 
 - No lint or automated tests; verify with typecheck/build, the mock provider, and a real launch.
 
 ## Layout
-- `src/main/index.ts` — Electron main: single instance, BrowserWindow, embedded Fastify, shutdown, security policy, theme settings
-- `src/main/preload.cts` — sandboxed preload exposing only the theme bridge via `contextBridge`
-- `src/server/` — Fastify API, JSON store, LLM clients, model inference/probes, MCP client
-- `src/renderer/` — React/Vite UI; `App.tsx` is the state hub, `components/` panels/drawers/modals, `theme.ts` theme state, `public/theme-init.js` pre-paint theme, `styles.css` themed CSS variables
+- `src/main/index.ts` — Electron main: single instance, BrowserWindow, embedded Fastify, shutdown, security policy, theme and language settings
+- `src/main/preload.cts` — sandboxed preload exposing only the theme and language bridge via `contextBridge`
+- `src/server/` — Fastify API, JSON store, LLM clients, model inference/probes, MCP client, pi agent runner
+- `src/renderer/` — React/Vite UI; `App.tsx` is the state hub, `components/` panels/drawers/modals, `theme.ts` theme state, `i18n.tsx` / `messages.ts` language state and zh/en copy, `public/theme-init.js` pre-paint theme, `styles.css` themed CSS variables
 - `build/` — app icons (`icon.icns`, `icon.ico`, `icon.png`)
 - `electron-builder.yml` — packaging targets, extra resources, NSIS/DMG options
 - `scripts/mock-provider.mjs` — local provider mock
@@ -34,8 +34,9 @@ Electron desktop app for configuring LLM providers over OpenAI Chat Completions 
 ## Architecture / conventions
 - Development: Electron loads Vite via `ELECTRON_DEV_URL`; the API runs as a separate tsx process. Production: Electron starts Fastify on an ephemeral `127.0.0.1` port and loads that URL; no external server is required.
 - Packaged renderer assets are copied to `resources/renderer` via electron-builder `extraResources`. `src/main/index.ts` resolves `process.resourcesPath/renderer`; do not try to serve them from inside `app.asar`.
-- Electron security: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, DevTools disabled when packaged, external navigation denied; keep it that way. CSP/security headers are set by Fastify static handling in `src/server/app.ts`. The preload may expose only the narrow theme API.
+- Electron security: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, DevTools disabled when packaged, external navigation denied; keep it that way. CSP/security headers are set by Fastify static handling in `src/server/app.ts`. The preload may expose only the narrow theme and language APIs.
 - Themes: three preferences (`light`, `dark` black-gold, `system`), stored in Electron `userData/settings.json` via IPC and in browser `localStorage`. Apply via `document.documentElement.dataset.theme`; `src/renderer/styles.css` owns both palettes as CSS variables. Do not hardcode new UI colors outside the theme variables (the only intentional literals are theme-preview swatches). Keep `theme-init.js` in sync with `theme.ts`, and update `nativeTheme.themeSource` when the preference changes.
+- Language: three preferences (`zh-CN`, `en`, `system`), stored alongside theme; browser requests send `Accept-Language` and the server localizes diagnostics with `src/server/i18n.ts`. All user-visible copy goes through `src/renderer/messages.ts` or `src/server/i18n.ts`; keep the two locales aligned.
 - Vite dev proxy must match `^/api/` (not `/api`): renderer files live at the root (`/api.ts`), and a bare `/api` proxy would intercept the UI module request.
 - Server is strict ESM (`module: NodeNext`): relative imports must end in `.js`, even from `.ts`. Renderer uses Vite/Bundler resolution and no extensions.
 - Keep `tsx` for development and TypeScript 5.9; do not switch to Node native TS execution (it will not rewrite `.js` imports to `.ts`).
@@ -44,9 +45,9 @@ Electron desktop app for configuring LLM providers over OpenAI Chat Completions 
 - Provider keys never leave the server: return `PublicProvider` (`apiKeyMasked`, `hasApiKey`) and mask secrets in history. MCP config headers/env are returned for editing, but mask `authorization` / `api-key` / `token` / `cookie` in stored call records. Never log request bodies.
 - Providers and models are separate records. Tests/manual additions/imports create model records. Provider traffic is stored in `history`; MCP calls in `mcpHistory`.
 - Model identification precedence is **upstream metadata > built-in catalog > name rules**. The curated catalog lives in `src/server/models/catalog.ts`; add standard model names there (with aliases/patterns, chat/JSON/vision, thinking, limits, config notes) rather than hardcoding new `MODEL_KNOWLEDGE` entries where possible. `lookupModelCatalog` normalizes vendor prefixes, Ollama tags, date snapshots and `-latest`; `GET /api/model-catalog?q=` exposes the same lookup. Catalog values are reference data and are labeled 「内置目录」 in the UI.
-- Store version is 4 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`). Bump the version and add an `open()` migration for schema changes. Cap raw response bodies at 256 KB. `ProviderStore.persist()` serializes writes with unique temp files; preserve that to avoid concurrent rename races.
+- Store version is 5 (`providers`, `models`, `history`, `mcpServers`, `mcpHistory`, `piAgent`). Bump the version and add an `open()` migration for schema changes. Cap raw response bodies at 256 KB. `ProviderStore.persist()` serializes writes with unique temp files; preserve that to avoid concurrent rename races.
 - MCP stdio tests execute the configured command only on explicit user action; HTTP tests send configured headers to the configured URL. SSE tests use the legacy HTTP+SSE flow: GET the configured URL, read the endpoint event, then POST JSON-RPC messages to that endpoint and read responses from the event stream.
-- UI is Chinese, themed (light / black-gold dark / system, default dark), three columns: sidebar Providers/MCP; Provider mode = models + request history; MCP mode = selected service info/test form + call history. Reuse existing CSS variables/classes; no router/state library.
+- UI supports Chinese and English (default Chinese), themed (light / black-gold dark / system, default dark), three columns: sidebar Providers/MCP; Provider mode = models + request history; MCP mode = selected service info/test form + call history. Reuse existing CSS variables/classes; no router/state library.
 - The Providers/MCP tab branches in `App.tsx` keep explicit keys (`models`, `history`, `mcp:<id>`, `mcp-history:<id>`). Both sides must stay keyed so a tab switch replaces the grid cell instead of leaving the previous panel mounted.
 - `dist:mac`, `dist:win`, and `dist:win:installer` run `clean:release` automatically; keep `release/` limited to final installer artifacts. Intermediate app dirs, blockmaps, and `builder-debug.yml` are disposable.
 - Packaged artifacts are unsigned. Mac target is arm64; Windows portable target is x64. Keep `identity: null` unless signing credentials are intentionally added.

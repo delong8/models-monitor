@@ -9,6 +9,7 @@ import type {
   McpServerConfig,
   McpServerInput,
   ModelConfig,
+  PiAgentConfig,
   Provider,
   ProviderCheck,
   ProviderInput,
@@ -26,6 +27,7 @@ interface StoreFile {
   history: TestRecord[];
   mcpServers: McpServerConfig[];
   mcpHistory: McpCallRecord[];
+  piAgent: PiAgentConfig;
 }
 
 /** Provider shape written before models were split out (store version 1). */
@@ -50,6 +52,7 @@ export class ProviderStore {
     private history: TestRecord[],
     private mcpServers: McpServerConfig[],
     private mcpHistory: McpCallRecord[],
+    private piAgent: PiAgentConfig,
   ) {}
 
   static async open(dataDir: string): Promise<ProviderStore> {
@@ -61,6 +64,7 @@ export class ProviderStore {
     let history: TestRecord[] = [];
     let mcpServers: McpServerConfig[] = [];
     let mcpHistory: McpCallRecord[] = [];
+    let piAgent: PiAgentConfig = { providerId: null, model: '', mcpServerIds: [] };
     let migrated = false;
 
     try {
@@ -69,7 +73,21 @@ export class ProviderStore {
       if (Array.isArray(parsed.history)) history = parsed.history;
       if (Array.isArray(parsed.mcpServers)) mcpServers = parsed.mcpServers;
       if (Array.isArray(parsed.mcpHistory)) mcpHistory = parsed.mcpHistory;
-      if (parsed.version !== 4) migrated = true;
+      if (parsed.version !== 5) migrated = true;
+
+      const rawPiAgent = (parsed as Partial<StoreFile>).piAgent;
+      if (rawPiAgent && typeof rawPiAgent === 'object') {
+        piAgent = {
+          providerId:
+            typeof rawPiAgent.providerId === 'string' && rawPiAgent.providerId
+              ? rawPiAgent.providerId
+              : null,
+          model: typeof rawPiAgent.model === 'string' ? rawPiAgent.model : '',
+          mcpServerIds: Array.isArray(rawPiAgent.mcpServerIds)
+            ? [...new Set(rawPiAgent.mcpServerIds.filter((id): id is string => typeof id === 'string'))]
+            : [],
+        };
+      }
 
       if (Array.isArray(parsed.providers)) {
         for (const raw of parsed.providers as LegacyProvider[]) {
@@ -106,7 +124,38 @@ export class ProviderStore {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
 
-    const store = new ProviderStore(file, providers, models, history, mcpServers, mcpHistory);
+    // Drop references that no longer resolve, so a deleted provider/MCP server
+    // does not leave pi agent pointing at missing configuration.
+    const providerExists =
+      piAgent.providerId !== null && providers.some((entry) => entry.id === piAgent.providerId);
+    if (!providerExists) {
+      if (piAgent.providerId !== null || piAgent.model) migrated = true;
+      piAgent = { ...piAgent, providerId: null, model: '' };
+    } else if (
+      piAgent.model &&
+      !models.some(
+        (entry) => entry.providerId === piAgent.providerId && entry.name === piAgent.model,
+      )
+    ) {
+      piAgent = { ...piAgent, model: '' };
+      migrated = true;
+    }
+    const knownMcpIds = new Set(mcpServers.map((server) => server.id));
+    const selectedMcpIds = piAgent.mcpServerIds.filter((id) => knownMcpIds.has(id));
+    if (selectedMcpIds.length !== piAgent.mcpServerIds.length) {
+      piAgent = { ...piAgent, mcpServerIds: selectedMcpIds };
+      migrated = true;
+    }
+
+    const store = new ProviderStore(
+      file,
+      providers,
+      models,
+      history,
+      mcpServers,
+      mcpHistory,
+      piAgent,
+    );
     if (migrated) await store.persist();
     return store;
   }
@@ -188,6 +237,9 @@ export class ProviderStore {
     this.providers.splice(index, 1);
     this.models = this.models.filter((model) => model.providerId !== id);
     this.history = this.history.filter((record) => record.providerId !== id);
+    if (this.piAgent.providerId === id) {
+      this.piAgent = { ...this.piAgent, providerId: null, model: '' };
+    }
     await this.persist();
     return true;
   }
@@ -232,7 +284,15 @@ export class ProviderStore {
     const index = this.models.findIndex((model) => model.id === id);
     if (index === -1) return false;
 
+    const removed = this.models[index];
     this.models.splice(index, 1);
+    if (
+      removed &&
+      this.piAgent.providerId === removed.providerId &&
+      this.piAgent.model === removed.name
+    ) {
+      this.piAgent = { ...this.piAgent, model: '' };
+    }
     await this.persist();
     return true;
   }
@@ -333,6 +393,12 @@ export class ProviderStore {
 
     this.mcpServers.splice(index, 1);
     this.mcpHistory = this.mcpHistory.filter((record) => record.mcpServerId !== id);
+    if (this.piAgent.mcpServerIds.includes(id)) {
+      this.piAgent = {
+        ...this.piAgent,
+        mcpServerIds: this.piAgent.mcpServerIds.filter((entry) => entry !== id),
+      };
+    }
     await this.persist();
     return true;
   }
@@ -376,6 +442,24 @@ export class ProviderStore {
     }
     await this.persist();
     return record;
+  }
+
+  getPiAgentConfig(): PiAgentConfig {
+    return {
+      providerId: this.piAgent.providerId,
+      model: this.piAgent.model,
+      mcpServerIds: [...this.piAgent.mcpServerIds],
+    };
+  }
+
+  async setPiAgentConfig(config: PiAgentConfig): Promise<PiAgentConfig> {
+    this.piAgent = {
+      providerId: config.providerId,
+      model: config.model,
+      mcpServerIds: [...new Set(config.mcpServerIds)],
+    };
+    await this.persist();
+    return this.getPiAgentConfig();
   }
 
   async recordTest(
@@ -481,12 +565,13 @@ export class ProviderStore {
       .catch(() => undefined)
       .then(async () => {
         const payload: StoreFile = {
-          version: 4,
+          version: 5,
           providers: this.providers,
           models: this.models,
           history: this.history,
           mcpServers: this.mcpServers,
           mcpHistory: this.mcpHistory,
+          piAgent: this.piAgent,
         };
         const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
         try {

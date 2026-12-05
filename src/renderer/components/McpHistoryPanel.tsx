@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { McpCallRecord, McpServerConfig } from '../types';
 import { formatShortTime } from '../utils';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../messages';
 
 interface McpHistoryPanelProps {
   server: McpServerConfig | null;
@@ -16,14 +18,18 @@ interface McpHistoryPanelProps {
 
 const PAGE_SIZE = 20;
 
-function summarize(record: McpCallRecord): string {
-  if (!record.ok) return record.error ?? '调用失败';
+function summarize(record: McpCallRecord, t: TFunction): string {
+  if (!record.ok) return record.error ?? t('mcpHistory.callFailed');
   const result = record.result;
   if (result && typeof result === 'object') {
     const value = result as Record<string, unknown>;
-    if (Array.isArray(value.tools)) return `${value.tools.length} 个工具`;
-    if (Array.isArray(value.resources)) return `${value.resources.length} 个资源`;
-    if (Array.isArray(value.prompts)) return `${value.prompts.length} 个提示词`;
+    if (Array.isArray(value.tools)) return t('mcpHistory.tools', { count: value.tools.length });
+    if (Array.isArray(value.resources)) {
+      return t('mcpHistory.resources', { count: value.resources.length });
+    }
+    if (Array.isArray(value.prompts)) {
+      return t('mcpHistory.prompts', { count: value.prompts.length });
+    }
     if (Array.isArray(value.content)) {
       const text = value.content
         .map((entry) =>
@@ -33,13 +39,14 @@ function summarize(record: McpCallRecord): string {
         )
         .find((entry): entry is string => typeof entry === 'string');
       if (text) return text.length > 90 ? `${text.slice(0, 90)}…` : text;
-      return `${value.content.length} 段内容`;
+      return t('mcpHistory.content', { count: value.content.length });
     }
   }
-  return '调用成功';
+  return t('mcpHistory.success');
 }
 
 export function McpHistoryPanel(props: McpHistoryPanelProps) {
+  const { t } = useI18n();
   const listRef = useRef<HTMLUListElement>(null);
   const positionsRef = useRef(new Map<string, number>());
   const contextRef = useRef('');
@@ -95,7 +102,7 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
   return (
     <aside className="panel history-panel mcp-history-panel">
       <div className="panel-head">
-        <h2>调用记录</h2>
+        <h2>{t('mcpHistory.title')}</h2>
         <span id="mcp-history-count" className="badge">
           {props.total}
         </span>
@@ -103,18 +110,18 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
           id="btn-clear-mcp-history"
           className="btn btn-sm btn-danger"
           type="button"
-          title="清空当前 MCP 服务的调用记录"
+          title={t('mcpHistory.clearTitle')}
           hidden={!props.server}
           disabled={!props.server || props.total === 0}
           onClick={props.onClear}
         >
-          清空
+          {t('history.clear')}
         </button>
       </div>
       <p id="mcp-history-sub" className="panel-sub">
         {props.server
-          ? `${props.server.name} · 共 ${props.total} 条调用`
-          : '选择 MCP 服务查看调用记录'}
+          ? t('mcpHistory.subtitle', { name: props.server.name, total: props.total })
+          : t('mcpHistory.select')}
       </p>
 
       <ul id="mcp-history-list" className="history-list" ref={listRef}>
@@ -125,7 +132,7 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
             data-mcp-history-id={record.id}
             tabIndex={0}
             role="button"
-            title="查看调用详情"
+            title={t('mcpHistory.viewDetail')}
             onClick={() => props.onOpen(record)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -141,10 +148,13 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
                 {record.status
                   ? `HTTP ${record.status} · `
                   : `${record.request?.transport ?? 'stdio'} · `}
-                {record.ok ? summarize(record) : '调用失败'} · {Number(record.latencyMs) || 0} ms
+                {record.ok ? summarize(record, t) : t('mcpHistory.callFailed')} ·{' '}
+                {Number(record.latencyMs) || 0} ms
               </span>
               {record.ok ? null : (
-                <span className="history-error">{record.error ?? '未知错误'}</span>
+                <span className="history-error">
+                  {record.error ?? t('common.unknownError')}
+                </span>
               )}
             </div>
             <time>{formatShortTime(record.testedAt)}</time>
@@ -158,10 +168,10 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
       >
         <p className="muted">
           {!props.server
-            ? '选择 MCP 服务查看调用记录'
+            ? t('mcpHistory.select')
             : props.loading
-              ? '正在加载调用记录…'
-              : '该 MCP 服务还没有调用记录'}
+              ? t('mcpHistory.loading')
+              : t('mcpHistory.empty')}
         </p>
       </div>
 
@@ -173,10 +183,14 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
           disabled={props.page <= 1}
           onClick={() => props.onPage(props.page - 1)}
         >
-          上一页
+          {t('common.previous')}
         </button>
         <span id="mcp-history-page-info" className="pager-info">
-          第 {props.page} / {totalPages} 页 · 共 {props.total} 条
+          {t('mcpHistory.page', {
+            page: props.page,
+            totalPages,
+            total: props.total,
+          })}
         </span>
         <button
           id="mcp-history-next"
@@ -185,7 +199,7 @@ export function McpHistoryPanel(props: McpHistoryPanelProps) {
           disabled={props.page >= totalPages}
           onClick={() => props.onPage(props.page + 1)}
         >
-          下一页
+          {t('common.next')}
         </button>
       </div>
     </aside>

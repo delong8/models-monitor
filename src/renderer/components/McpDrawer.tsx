@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api';
 import type { McpServerConfig, McpTransport } from '../types';
+import { useI18n } from '../i18n';
+import type { TFunction } from '../messages';
 
 interface McpDrawerProps {
   server: McpServerConfig | null;
@@ -17,23 +19,24 @@ function pairsToText(pairs: Record<string, string> | undefined): string {
     .join('\n');
 }
 
-function parsePairs(text: string, field: string): Record<string, string> {
+function parsePairs(text: string, field: string, t: TFunction): Record<string, string> {
   const result: Record<string, string> = {};
   text.split('\n').forEach((line, index) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) return;
     const separator = trimmed.indexOf('=');
     if (separator <= 0) {
-      throw new Error(`${field}第 ${index + 1} 行格式应为 KEY=VALUE`);
+      throw new Error(t('mcpDrawer.lineFormat', { field, line: index + 1 }));
     }
     const key = trimmed.slice(0, separator).trim();
-    if (!key) throw new Error(`${field}第 ${index + 1} 行的键不能为空`);
+    if (!key) throw new Error(t('mcpDrawer.emptyKey', { field, line: index + 1 }));
     result[key] = trimmed.slice(separator + 1).trim();
   });
   return result;
 }
 
 export function McpDrawer(props: McpDrawerProps) {
+  const { t } = useI18n();
   const { server } = props;
   const [name, setName] = useState(server?.name ?? '');
   const [description, setDescription] = useState(server?.description ?? '');
@@ -51,27 +54,27 @@ export function McpDrawer(props: McpDrawerProps) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) return setStatus({ message: '请填写名称', type: 'error' });
+    if (!name.trim()) return setStatus({ message: t('mcpDrawer.nameRequired'), type: 'error' });
     if (transport === 'stdio' && !command.trim()) {
-      return setStatus({ message: 'stdio 模式需要填写启动命令', type: 'error' });
+      return setStatus({ message: t('mcpDrawer.commandRequired'), type: 'error' });
     }
     if (transport !== 'stdio') {
-      if (!url.trim()) return setStatus({ message: '请填写服务 URL', type: 'error' });
+      if (!url.trim()) return setStatus({ message: t('mcpDrawer.urlRequired'), type: 'error' });
       try {
         const parsed = new URL(url.trim());
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
           throw new Error('invalid protocol');
         }
       } catch {
-        return setStatus({ message: '服务 URL 必须是合法的 http(s) 地址', type: 'error' });
+        return setStatus({ message: t('mcpDrawer.invalidUrl'), type: 'error' });
       }
     }
 
     let env: Record<string, string> = {};
     let headers: Record<string, string> = {};
     try {
-      if (transport === 'stdio') env = parsePairs(envText, '环境变量');
-      else headers = parsePairs(headersText, '请求头');
+      if (transport === 'stdio') env = parsePairs(envText, t('mcpDrawer.envField'), t);
+      else headers = parsePairs(headersText, t('mcpDrawer.headersField'), t);
     } catch (err) {
       return setStatus({ message: errorMessage(err), type: 'error' });
     }
@@ -100,7 +103,7 @@ export function McpDrawer(props: McpDrawerProps) {
         server ? `/api/mcp-servers/${server.id}` : '/api/mcp-servers',
         { method: server ? 'PUT' : 'POST', body: JSON.stringify(payload) },
       );
-      setStatus({ message: '已保存', type: 'ok' });
+      setStatus({ message: t('mcpDrawer.saved'), type: 'ok' });
       props.onSaved(data.server);
     } catch (err) {
       const message = errorMessage(err);
@@ -123,8 +126,8 @@ export function McpDrawer(props: McpDrawerProps) {
       <aside className="drawer-panel">
         <div className="drawer-head">
           <div>
-            <h2 id="mcp-editor-title">{server?.name ?? '新建 MCP 服务'}</h2>
-            <p className="drawer-sub">MCP Server 配置</p>
+            <h2 id="mcp-editor-title">{server?.name ?? t('mcpDrawer.new')}</h2>
+            <p className="drawer-sub">{t('mcpDrawer.sub')}</p>
           </div>
           <div className="drawer-actions">
             {server ? (
@@ -134,7 +137,7 @@ export function McpDrawer(props: McpDrawerProps) {
                 type="button"
                 onClick={() => props.onDelete(server.id)}
               >
-                删除
+                {t('common.delete')}
               </button>
             ) : null}
             <button
@@ -143,7 +146,7 @@ export function McpDrawer(props: McpDrawerProps) {
               type="button"
               onClick={props.onClose}
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
         </div>
@@ -152,7 +155,7 @@ export function McpDrawer(props: McpDrawerProps) {
           <form id="mcp-form" className="form mcp-form" noValidate onSubmit={submit}>
             <div className="grid-2">
               <label className="field">
-                <span className="label">名称</span>
+                <span className="label">{t('mcpDrawer.name')}</span>
                 <input
                   id="f-mcp-name"
                   type="text"
@@ -164,18 +167,18 @@ export function McpDrawer(props: McpDrawerProps) {
                 />
               </label>
               <div className="field">
-                <span className="label">传输方式</span>
+                <span className="label">{t('mcpDrawer.transport')}</span>
                 <div
                   id="f-mcp-transport"
                   className="mcp-transport-switch"
                   role="radiogroup"
-                  aria-label="传输方式"
+                  aria-label={t('mcpDrawer.transportAria')}
                 >
                   {(
                     [
-                      { value: 'stdio', label: 'stdio', hint: '本地进程' },
-                      { value: 'sse', label: 'SSE', hint: '远程事件流' },
-                      { value: 'http', label: 'HTTP', hint: '远程调用' },
+                      { value: 'stdio', label: 'stdio', hint: t('mcpDrawer.stdioLocal') },
+                      { value: 'sse', label: 'SSE', hint: t('mcpDrawer.sseRemote') },
+                      { value: 'http', label: 'HTTP', hint: t('mcpDrawer.httpRemote') },
                     ] as const
                   ).map((option) => (
                     <button
@@ -196,21 +199,21 @@ export function McpDrawer(props: McpDrawerProps) {
 
             <p className="mcp-transport-hint">
               {transport === 'stdio'
-                ? '通过本地命令启动 MCP 进程；当前仅保存配置，不会执行命令。'
+                ? t('mcpDrawer.hintStdio')
                 : transport === 'sse'
-                  ? '通过 HTTP+SSE 事件流连接远程 MCP 服务，可配置鉴权请求头。'
-                  : '通过 HTTP 请求调用远程 MCP 服务（Streamable HTTP），可配置鉴权请求头。'}
+                  ? t('mcpDrawer.hintSse')
+                  : t('mcpDrawer.hintHttp')}
             </p>
 
             <label className="field">
               <span className="label">
-                描述 <small>可选</small>
+                {t('mcpDrawer.description')} <small>{t('mcpDrawer.optional')}</small>
               </span>
               <input
                 id="f-mcp-description"
                 type="text"
                 maxLength={300}
-                placeholder="这个 MCP 服务提供什么能力"
+                placeholder={t('mcpDrawer.descriptionPlaceholder')}
                 autoComplete="off"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
@@ -220,7 +223,7 @@ export function McpDrawer(props: McpDrawerProps) {
             {transport === 'stdio' ? (
               <>
                 <label className="field">
-                  <span className="label">启动命令</span>
+                  <span className="label">{t('mcpDrawer.command')}</span>
                   <input
                     id="f-mcp-command"
                     className="mono-input"
@@ -235,7 +238,7 @@ export function McpDrawer(props: McpDrawerProps) {
 
                 <label className="field">
                   <span className="label">
-                    参数 <small>每行一个</small>
+                    {t('mcpDrawer.args')} <small>{t('mcpDrawer.onePerLine')}</small>
                   </span>
                   <textarea
                     id="f-mcp-args"
@@ -250,7 +253,7 @@ export function McpDrawer(props: McpDrawerProps) {
 
                 <label className="field">
                   <span className="label">
-                    环境变量 <small>每行 KEY=VALUE</small>
+                    {t('mcpDrawer.env')} <small>{t('mcpDrawer.keyValue')}</small>
                   </span>
                   <textarea
                     id="f-mcp-env"
@@ -267,7 +270,7 @@ export function McpDrawer(props: McpDrawerProps) {
               <>
                 <label className="field">
                   <span className="label">
-                    {transport === 'http' ? 'HTTP 服务 URL' : 'SSE 服务 URL'}
+                    {transport === 'http' ? t('mcpDrawer.httpUrl') : t('mcpDrawer.sseUrl')}
                   </span>
                   <input
                     id="f-mcp-url"
@@ -287,7 +290,7 @@ export function McpDrawer(props: McpDrawerProps) {
 
                 <label className="field">
                   <span className="label">
-                    HTTP 请求头 <small>每行 KEY=VALUE</small>
+                    {t('mcpDrawer.headers')} <small>{t('mcpDrawer.keyValue')}</small>
                   </span>
                   <textarea
                     id="f-mcp-headers"
@@ -303,13 +306,12 @@ export function McpDrawer(props: McpDrawerProps) {
             )}
 
             <div className="mcp-note">
-              这里仅保存 MCP 服务配置，不会启动本地进程或连接远程服务。环境变量与请求头可能包含密钥，均只保存在本机
-              <code>data/providers.json</code>。
+              {t('mcpDrawer.note')}
             </div>
 
             <div className="form-actions">
               <button id="btn-save-mcp" className="btn btn-primary" type="submit" disabled={saving}>
-                {saving ? '保存中…' : '保存'}
+                {saving ? t('common.saving') : t('common.save')}
               </button>
               <span
                 id="mcp-form-status"

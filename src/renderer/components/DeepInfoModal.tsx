@@ -1,5 +1,7 @@
 import type { DeepProbeResult, LimitSource, ModelProfile } from '../types';
 import { formatTokens, limitSourceLabel, probeStatus } from '../utils';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../messages';
 
 interface DeepInfoModalProps {
   model: string;
@@ -12,7 +14,8 @@ interface DeepInfoModalProps {
 }
 
 function LimitValue({ value, source }: { value: number | null; source: LimitSource }) {
-  if (value === null) return <span>未知</span>;
+  const { t } = useI18n();
+  if (value === null) return <span>{t('common.unknown')}</span>;
   return (
     <span>
       {formatTokens(value)}
@@ -22,6 +25,7 @@ function LimitValue({ value, source }: { value: number | null; source: LimitSour
 }
 
 export function DeepInfoModal(props: DeepInfoModalProps) {
+  const { t } = useI18n();
   const { profile, probes } = props;
   const byId = new Map(probes.map((probe) => [probe.id, probe]));
   const baseline = byId.get('baseline');
@@ -29,30 +33,36 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
 
   const modalities = [
     {
-      label: '文本',
+      labelKey: 'modality.text' as MessageKey,
       supported: baseline?.supported ?? profile?.capabilities.text ?? null,
       source: baseline
-        ? '实测'
+        ? 'deepInfo.sourceMeasured'
         : profile?.capabilities.source === 'catalog'
-          ? '目录'
+          ? 'deepInfo.sourceCatalog'
           : profile
-            ? '推断'
-            : '未知',
+            ? 'deepInfo.sourceInferred'
+            : 'deepInfo.sourceUnknown',
     },
     {
-      label: '图片',
+      labelKey: 'modality.image' as MessageKey,
       supported: image?.supported ?? profile?.capabilities.image ?? null,
-      source: image ? '实测' : profile?.capabilities.source === 'catalog' ? '目录' : profile ? '推断' : '未知',
+      source: image
+        ? 'deepInfo.sourceMeasured'
+        : profile?.capabilities.source === 'catalog'
+          ? 'deepInfo.sourceCatalog'
+          : profile
+            ? 'deepInfo.sourceInferred'
+            : 'deepInfo.sourceUnknown',
     },
     {
-      label: '音频',
+      labelKey: 'modality.audio' as MessageKey,
       supported: profile?.capabilities.audio ?? null,
-      source: '未实测',
+      source: 'deepInfo.sourceNotMeasured',
     },
     {
-      label: '视频',
+      labelKey: 'modality.video' as MessageKey,
       supported: profile?.capabilities.video ?? null,
-      source: '未实测',
+      source: 'deepInfo.sourceNotMeasured',
     },
   ];
 
@@ -68,7 +78,7 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
       <div className="modal-card">
         <div className="modal-head">
           <div>
-            <h2 id="deep-info-title">深度识别</h2>
+            <h2 id="deep-info-title">{t('deepInfo.title')}</h2>
             <p className="modal-sub">
               {props.providerName} · {props.model}
             </p>
@@ -79,7 +89,7 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
             type="button"
             onClick={props.onClose}
           >
-            关闭
+            {t('common.close')}
           </button>
         </div>
 
@@ -88,18 +98,20 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
             <div className="deep-loading">
               <span className="spinner" />
               <div>
-                <strong>正在逐个探测模型能力…</strong>
+                <strong>{t('deepInfo.probing')}</strong>
                 <p className="detail-note">
-                  会发送少量极小请求（输出 ≤64 tokens），每条请求都会记录到「请求记录」，可能需要数秒。
+                  {t('deepInfo.probingNote')}
                 </p>
               </div>
             </div>
           ) : props.error ? (
-            <div className="info-warning">深度识别失败：{props.error}</div>
+            <div className="info-warning">
+              {t('deepInfo.failed', { error: props.error })}
+            </div>
           ) : (
             <>
               <section className="detail-section">
-                <h3>探测结果</h3>
+                <h3>{t('deepInfo.results')}</h3>
                 <div className="probe-list">
                   {probes.map((probe) => {
                     const status = probeStatus(probe);
@@ -110,7 +122,7 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
                           <span className={`probe-badge ${status.className}`}>{status.label}</span>
                           <span className="probe-meta">
                             {probe.skipped
-                              ? '未执行'
+                              ? t('deepInfo.notRun')
                               : `${Number(probe.latencyMs) || 0} ms${
                                   probe.status ? ` · HTTP ${probe.status}` : ''
                                 }`}
@@ -127,42 +139,42 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
               </section>
 
               <section className="detail-section">
-                <h3>综合能力</h3>
+                <h3>{t('deepInfo.capabilities')}</h3>
                 <div className="deep-cap-list">
                   {modalities.map((entry) => (
                     <span
                       className={`cap-mini${entry.supported ? ' ok' : ''}`}
-                      key={entry.label}
+                      key={entry.labelKey}
                     >
-                      {entry.supported ? '✓' : '✕'} {entry.label}
-                      <em>{entry.source}</em>
+                      {entry.supported ? '✓' : '✕'} {t(entry.labelKey)}
+                      <em>{t(entry.source as MessageKey)}</em>
                     </span>
                   ))}
                 </div>
                 <p className="detail-note">
-                  工具调用 / JSON 模式 / 流式输出 / 推理参数的支持情况见上方探测结果。
+                  {t('deepInfo.capabilitiesNote')}
                 </p>
               </section>
 
               <section className="detail-section">
-                <h3>Token 限制</h3>
+                <h3>{t('deepInfo.tokenLimits')}</h3>
                 {profile ? (
                   <dl className="detail-grid">
-                    <dt>最大输入</dt>
+                    <dt>{t('models.maxInput')}</dt>
                     <dd>
                       <LimitValue
                         value={profile.limits.maxInputTokens}
                         source={profile.limits.sources.maxInput}
                       />
                     </dd>
-                    <dt>最大输出</dt>
+                    <dt>{t('models.maxOutput')}</dt>
                     <dd>
                       <LimitValue
                         value={profile.limits.maxOutputTokens}
                         source={profile.limits.sources.maxOutput}
                       />
                     </dd>
-                    <dt>上下文窗口</dt>
+                    <dt>{t('models.contextWindow')}</dt>
                     <dd>
                       <LimitValue
                         value={profile.limits.contextWindow}
@@ -171,19 +183,19 @@ export function DeepInfoModal(props: DeepInfoModalProps) {
                     </dd>
                   </dl>
                 ) : (
-                  <p className="detail-note">暂无 Token 限制信息。</p>
+                  <p className="detail-note">{t('deepInfo.noTokenLimits')}</p>
                 )}
                 <p className="detail-note">
-                  Token 限制来自上游元数据或常见规格推断，深度探测不会发送大请求，因此未验证上限。
+                  {t('deepInfo.tokenNote')}
                 </p>
               </section>
 
               <section className="detail-section">
-                <h3>说明</h3>
+                <h3>{t('deepInfo.notes')}</h3>
                 <ul className="info-notes">
-                  <li>深度识别通过少量极小请求实际探测，每条约 8–64 个输出 token，可能产生少量费用。</li>
-                  <li>图片探测使用 1×1 PNG 的 data URI；网关拒绝 data URI 不代表模型不支持图片。</li>
-                  <li>文本 / 图片为实测结果；音频 / 视频与 Token 限制仍需以服务商文档为准。</li>
+                  <li>{t('deepInfo.note1')}</li>
+                  <li>{t('deepInfo.note2')}</li>
+                  <li>{t('deepInfo.note3')}</li>
                 </ul>
               </section>
             </>

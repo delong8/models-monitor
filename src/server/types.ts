@@ -84,6 +84,13 @@ export interface McpServerConfig {
 
 export type McpServerInput = Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>;
 
+/** pi agent configuration: one LLM provider/model plus the MCP servers it may call. */
+export interface PiAgentConfig {
+  providerId: string | null;
+  model: string;
+  mcpServerIds: string[];
+}
+
 export interface McpHandshake {
   ok: boolean;
   protocolVersion?: string;

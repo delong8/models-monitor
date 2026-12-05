@@ -7,7 +7,11 @@ import type {
 } from '../types.js';
 import { maskApiKey } from '../util.js';
 
-export const DEFAULT_TEST_PROMPT = '连通性测试：请只回复 OK。';
+import { t } from '../i18n.js';
+
+export function defaultTestPrompt(): string {
+  return t('llm.defaultPrompt');
+}
 export const DEFAULT_TIMEOUT_MS = 20_000;
 /** Cap on the response body kept in history, to keep the JSON store bounded. */
 export const MAX_RESPONSE_BODY_CHARS = 256 * 1024;
@@ -260,32 +264,32 @@ function extractErrorMessage(status: number, payload: unknown, raw: string): str
   ];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim()) {
-      return `HTTP ${status}：${candidate.trim().slice(0, 500)}`;
+      return t('llm.httpError', { status, message: candidate.trim().slice(0, 500) });
     }
   }
 
   const snippet = raw.trim().slice(0, 300);
-  return `HTTP ${status}${snippet ? `：${snippet}` : ''}`;
+  return snippet ? t('llm.httpSnippet', { status, snippet }) : `HTTP ${status}`;
 }
 
 function describeNetworkError(err: unknown, timeoutMs: number): string {
-  if (!(err instanceof Error)) return `请求失败：${String(err)}`;
+  if (!(err instanceof Error)) return t('llm.requestFailedDetail', { detail: String(err) });
 
   const cause = asRecord(err.cause);
   const code = typeof cause?.code === 'string' ? cause.code : undefined;
 
   if (err.name === 'TimeoutError' || err.name === 'AbortError') {
-    return `请求超时（> ${timeoutMs}ms），服务未在限定时间内响应`;
+    return t('llm.timeout', { ms: timeoutMs });
   }
-  if (code === 'ECONNREFUSED') return '连接被拒绝（ECONNREFUSED），请检查地址和端口是否可达';
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '域名解析失败（ENOTFOUND），请检查 Base URL';
+  if (code === 'ECONNREFUSED') return t('llm.connectionRefused');
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return t('llm.dns');
   if (code === 'CERT_HAS_EXPIRED' || code === 'DEPTH_ZERO_SELF_SIGNED_CERT') {
-    return `TLS 证书校验失败（${code}）`;
+    return t('llm.tls', { code });
   }
-  if (code === 'UND_ERR_CONNECT_TIMEOUT') return '建立 TCP 连接超时';
+  if (code === 'UND_ERR_CONNECT_TIMEOUT') return t('llm.tcpTimeout');
 
   const detail = typeof cause?.message === 'string' ? cause.message : err.message;
-  return `请求失败：${code ? `${code} ` : ''}${detail}`;
+  return t('llm.requestFailedDetail', { detail: `${code ? `${code} ` : ''}${detail}` });
 }
 
 /**
@@ -296,7 +300,7 @@ export async function testConnection(
   config: ConnectionConfig,
   options: TestOptions = {},
 ): Promise<TestOutcome> {
-  const prompt = options.prompt?.trim() || DEFAULT_TEST_PROMPT;
+  const prompt = options.prompt?.trim() || defaultTestPrompt();
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1_000), 120_000);
   const maxTokens = Math.min(Math.max(options.maxTokens ?? 64, 1), 4_096);
   const testedAt = new Date().toISOString();
@@ -363,7 +367,10 @@ export async function testConnection(
         ok: false,
         status: response.status,
         model: config.model,
-        error: `HTTP ${response.status} 但响应中没有可解析的文本，原始响应：${raw.slice(0, 300) || '(空)'}`,
+        error: t('llm.noText', {
+          status: response.status,
+          raw: raw.slice(0, 300) || t('llm.emptyResponse'),
+        }),
         ...captured,
       });
     }
@@ -450,7 +457,7 @@ export async function testEmbedding(
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1_000), 120_000);
   const url = modelEndpoint(config.baseUrl, '/embeddings');
   const headers = { ...authHeaders(config), 'content-type': 'application/json' };
-  const body = { model: config.model, input: '连通性测试' };
+  const body = { model: config.model, input: t('llm.embeddingInput') };
   const rawBody = JSON.stringify(body);
   const testedAt = new Date().toISOString();
   const startedAt = performance.now();
@@ -512,7 +519,10 @@ export async function testEmbedding(
         ok: false,
         status: response.status,
         model: config.model,
-        error: `HTTP ${response.status} 但响应中没有可解析的向量，原始响应：${raw.slice(0, 300) || '(空)'}`,
+        error: t('llm.noVector', {
+          status: response.status,
+          raw: raw.slice(0, 300) || t('llm.emptyResponse'),
+        }),
         ...captured,
       });
     }
@@ -522,7 +532,7 @@ export async function testEmbedding(
       ok: true,
       status: response.status,
       model: config.model,
-      reply: `向量维度 ${vector.length}`,
+      reply: t('llm.vectorDimension', { count: vector.length }),
       ...(usage ? { usage } : {}),
       ...captured,
     });
@@ -547,8 +557,8 @@ export async function testRerank(
   const headers = { ...authHeaders(config), 'content-type': 'application/json' };
   const body = {
     model: config.model,
-    query: '连通性测试',
-    documents: ['连通性测试文档一', '连通性测试文档二'],
+    query: t('llm.rerankQuery'),
+    documents: [t('llm.rerankDoc1'), t('llm.rerankDoc2')],
     top_n: 1,
   };
   const rawBody = JSON.stringify(body);
@@ -612,7 +622,10 @@ export async function testRerank(
         ok: false,
         status: response.status,
         model: config.model,
-        error: `HTTP ${response.status} 但响应中没有可解析的重排结果，原始响应：${raw.slice(0, 300) || '(空)'}`,
+        error: t('llm.noRerank', {
+          status: response.status,
+          raw: raw.slice(0, 300) || t('llm.emptyResponse'),
+        }),
         ...captured,
       });
     }
@@ -620,13 +633,13 @@ export async function testRerank(
     const usage = extractInputTokens(payload);
     const score =
       rerank.topScore !== undefined
-        ? `，最高相关度 ${Number(rerank.topScore.toFixed(4))}`
+        ? t('llm.rerankScore', { score: Number(rerank.topScore.toFixed(4)) })
         : '';
     return finish({
       ok: true,
       status: response.status,
       model: config.model,
-      reply: `重排返回 ${rerank.count} 条结果${score}`,
+      reply: `${t('llm.rerankReply', { count: rerank.count })}${score}`,
       ...(usage ? { usage } : {}),
       ...captured,
     });

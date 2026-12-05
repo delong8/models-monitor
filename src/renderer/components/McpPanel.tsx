@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { McpCallRecord, McpServerConfig } from '../types';
 import { formatRelative, formatTime } from '../utils';
+import { useI18n } from '../i18n';
 
 interface McpPanelProps {
   server: McpServerConfig | null;
@@ -35,6 +36,7 @@ function jsonText(value: unknown): string {
 }
 
 function McpResultCard({ record }: { record: McpCallRecord }) {
+  const { t } = useI18n();
   const handshake = record.handshake;
   const resultText = jsonText(record.result);
 
@@ -43,7 +45,7 @@ function McpResultCard({ record }: { record: McpCallRecord }) {
       <div className="result-head">
         <span className="result-icon">{record.ok ? '✓' : '✕'}</span>
         <div className="result-title">
-          <strong>{record.ok ? '调用成功' : '调用失败'}</strong>
+          <strong>{record.ok ? t('mcpPanel.resultOk') : t('mcpPanel.resultFail')}</strong>
           <span>
             {record.method} · {formatTime(record.testedAt)}
           </span>
@@ -59,11 +61,13 @@ function McpResultCard({ record }: { record: McpCallRecord }) {
         )}
         {handshake ? (
           <span>
-            initialize {handshake.ok ? '成功' : '失败'}
+            initialize {handshake.ok ? t('mcpPanel.handshakeOk') : t('mcpPanel.handshakeFail')}
             {handshake.protocolVersion ? ` · ${handshake.protocolVersion}` : ''}
           </span>
         ) : null}
-        {handshake?.sessionId ? <span>会话 {handshake.sessionId.slice(0, 12)}…</span> : null}
+        {handshake?.sessionId ? (
+          <span>{t('mcpPanel.session', { id: handshake.sessionId.slice(0, 12) })}</span>
+        ) : null}
       </div>
 
       {record.error ? <p className="error-text">{record.error}</p> : null}
@@ -71,12 +75,15 @@ function McpResultCard({ record }: { record: McpCallRecord }) {
       {resultText ? (
         <pre className="reply mcp-result-json">{resultText}</pre>
       ) : record.ok ? (
-        <p className="detail-note">调用成功，响应没有 result 字段。</p>
+        <p className="detail-note">{t('mcpPanel.noResult')}</p>
       ) : null}
 
       {record.responseBody ? (
         <details className="mcp-raw-response">
-          <summary>原始响应{record.responseTruncated ? '（已截断）' : ''}</summary>
+          <summary>
+            {t('mcpPanel.rawResponse')}
+            {record.responseTruncated ? t('mcpPanel.truncated') : ''}
+          </summary>
           <pre>{record.responseBody}</pre>
         </details>
       ) : null}
@@ -85,6 +92,7 @@ function McpResultCard({ record }: { record: McpCallRecord }) {
 }
 
 export function McpPanel(props: McpPanelProps) {
+  const { t } = useI18n();
   const { server } = props;
 
   useEffect(() => {
@@ -98,13 +106,13 @@ export function McpPanel(props: McpPanelProps) {
     return (
       <section className="panel mcp-panel">
         <div className="panel-head">
-          <h2>MCP 服务</h2>
+          <h2>{t('mcpPanel.title')}</h2>
         </div>
         <div id="mcp-panel-empty" className="empty-state">
-          <p>从左侧选择一个 MCP 服务。</p>
-          <p className="muted">选中后可查看配置、发送调用测试并查看调用记录。</p>
+          <p>{t('mcpPanel.emptyTitle')}</p>
+          <p className="muted">{t('mcpPanel.emptyHint')}</p>
           <button className="btn btn-sm" type="button" onClick={props.onNew}>
-            ＋ 新建 MCP 服务
+            {t('mcpPanel.new')}
           </button>
         </div>
       </section>
@@ -121,12 +129,12 @@ export function McpPanel(props: McpPanelProps) {
   return (
     <section className="panel mcp-panel">
       <div className="panel-head">
-        <h2>MCP 服务</h2>
+        <h2>{t('mcpPanel.title')}</h2>
         <span className={`mcp-transport ${server.transport}`}>
           {TRANSPORT_LABEL[server.transport]}
         </span>
         <button id="btn-edit-mcp-panel" className="btn btn-sm" type="button" onClick={props.onEdit}>
-          编辑配置
+          {t('mcpPanel.edit')}
         </button>
       </div>
       <p id="mcp-panel-sub" className="panel-sub">
@@ -137,21 +145,25 @@ export function McpPanel(props: McpPanelProps) {
       <div className="mcp-panel-body">
         <section className="mcp-info-card">
           <div className="mcp-info-head">
-            <strong>{server.transport === 'stdio' ? '本地进程' : '远程服务'}</strong>
+            <strong>
+              {server.transport === 'stdio' ? t('mcpPanel.localProcess') : t('mcpPanel.remoteService')}
+            </strong>
             <span className="detail-note">
-              更新于 {formatRelative(server.updatedAt)}
+              {t('mcpPanel.updated', { time: formatRelative(server.updatedAt) })}
             </span>
           </div>
 
           <dl className="detail-grid mcp-info-grid">
-            <dt>{server.transport === 'stdio' ? '启动命令' : '服务 URL'}</dt>
+            <dt>{server.transport === 'stdio' ? t('mcpPanel.command') : t('mcpPanel.url')}</dt>
             <dd>
-              <code className="mcp-inline-code">{commandText || '未配置'}</code>
+              <code className="mcp-inline-code">
+                {commandText || t('mcpPanel.notConfigured')}
+              </code>
             </dd>
 
             {server.transport === 'stdio' ? (
               <>
-                <dt>环境变量</dt>
+                <dt>{t('mcpPanel.env')}</dt>
                 <dd>
                   {envKeys.length > 0 ? (
                     <span className="mcp-key-list">
@@ -160,16 +172,16 @@ export function McpPanel(props: McpPanelProps) {
                           {key}
                         </span>
                       ))}
-                      <span className="detail-note">值已隐藏</span>
+                      <span className="detail-note">{t('mcpPanel.valuesHidden')}</span>
                     </span>
                   ) : (
-                    '无'
+                    t('mcpPanel.none')
                   )}
                 </dd>
               </>
             ) : (
               <>
-                <dt>请求头</dt>
+                <dt>{t('mcpPanel.headers')}</dt>
                 <dd>
                   {headerKeys.length > 0 ? (
                     <span className="mcp-key-list">
@@ -178,31 +190,31 @@ export function McpPanel(props: McpPanelProps) {
                           {key}
                         </span>
                       ))}
-                      <span className="detail-note">值已隐藏</span>
+                      <span className="detail-note">{t('mcpPanel.valuesHidden')}</span>
                     </span>
                   ) : (
-                    '无'
+                    t('mcpPanel.none')
                   )}
                 </dd>
               </>
             )}
 
-            <dt>调用方式</dt>
+            <dt>{t('mcpPanel.callMethod')}</dt>
             <dd>
               {server.transport === 'stdio'
-                ? 'stdio · 按行传输 JSON-RPC'
+                ? t('mcpPanel.stdioCall')
                 : server.transport === 'http'
-                  ? 'Streamable HTTP · POST JSON-RPC'
-                  : 'SSE · GET 事件流 + POST messages'}
+                  ? t('mcpPanel.httpCall')
+                  : t('mcpPanel.sseCall')}
             </dd>
           </dl>
 
           <p className="mcp-call-note">
             {server.transport === 'stdio'
-              ? '发送测试会启动上面的本地命令，并在结束后关闭进程。请确认命令安全。'
+              ? t('mcpPanel.noteStdio')
               : server.transport === 'http'
-                ? '发送测试会先执行 initialize 握手，再通过 HTTP 调用所选方法。'
-                : '发送测试会先建立 SSE 事件流并执行 initialize，再通过 messages 端点调用所选方法。'}
+                ? t('mcpPanel.noteHttp')
+                : t('mcpPanel.noteSse')}
           </p>
         </section>
 
@@ -214,14 +226,14 @@ export function McpPanel(props: McpPanelProps) {
           }}
         >
           <div className="mcp-section-head">
-            <h3>调用测试</h3>
+            <h3>{t('mcpPanel.callTest')}</h3>
             <span className="detail-note">JSON-RPC 2.0</span>
           </div>
 
           <div className="mcp-test-row">
             <label className="field">
               <span className="label">
-                方法 <small>MCP method</small>
+                {t('mcpPanel.method')} <small>{t('mcpPanel.methodHint')}</small>
               </span>
               <input
                 id="mcp-method"
@@ -241,7 +253,7 @@ export function McpPanel(props: McpPanelProps) {
             </label>
             <label className="field">
               <span className="label">
-                超时 <small>毫秒</small>
+                {t('mcpPanel.timeout')} <small>{t('mcpPanel.ms')}</small>
               </span>
               <input
                 id="mcp-timeout"
@@ -270,7 +282,7 @@ export function McpPanel(props: McpPanelProps) {
 
           <label className="field">
             <span className="label">
-              参数 <small>JSON-RPC params</small>
+              {t('mcpPanel.params')} <small>{t('mcpPanel.paramsHint')}</small>
             </span>
             <textarea
               id="mcp-params"
@@ -290,12 +302,12 @@ export function McpPanel(props: McpPanelProps) {
               type="submit"
               disabled={props.testing}
             >
-              {props.testing ? '调用中…' : '发送测试'}
+              {props.testing ? t('mcpPanel.calling') : t('mcpPanel.send')}
             </button>
             <span className="detail-note">
               {server.transport === 'sse'
-                ? '会先建立 SSE 连接并 initialize，再调用上方方法；每次调用都会记录到右侧。'
-                : '会先 initialize，再调用上方方法；每次调用都会记录到右侧。'}
+                ? t('mcpPanel.sseActionNote')
+                : t('mcpPanel.actionNote')}
             </span>
           </div>
         </form>
@@ -305,13 +317,13 @@ export function McpPanel(props: McpPanelProps) {
             <div className="result-head">
               <span className="spinner" />
               <div className="result-title">
-                <strong>正在调用 MCP…</strong>
+                <strong>{t('mcpPanel.callingTitle')}</strong>
                 <span>
                   {server.transport === 'stdio'
-                    ? '正在启动本地命令并等待响应'
+                    ? t('mcpPanel.callingStdio')
                     : server.transport === 'sse'
-                      ? '正在建立 SSE 事件流并等待响应'
-                      : '正在发送 initialize 与调用请求'}
+                      ? t('mcpPanel.callingSse')
+                      : t('mcpPanel.callingHttp')}
                 </span>
               </div>
             </div>

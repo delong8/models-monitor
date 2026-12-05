@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api';
 import type { AddModelResponse, PublicProvider } from '../types';
+import { useI18n } from '../i18n';
 
 interface AddModelModalProps {
   provider: PublicProvider;
@@ -9,6 +10,7 @@ interface AddModelModalProps {
 }
 
 export function AddModelModal(props: AddModelModalProps) {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -17,7 +19,7 @@ export function AddModelModal(props: AddModelModalProps) {
     event.preventDefault();
     const value = name.trim();
     if (!value) {
-      setError('请输入模型 ID');
+      setError(t('addModel.idRequired'));
       return;
     }
 
@@ -48,7 +50,7 @@ export function AddModelModal(props: AddModelModalProps) {
       <form className="modal-card narrow" onSubmit={(event) => void submit(event)}>
         <div className="modal-head">
           <div>
-            <h2 id="add-model-title">添加模型</h2>
+            <h2 id="add-model-title">{t('addModel.title')}</h2>
             <p className="modal-sub">
               {props.provider.name} · {props.provider.baseUrl}
             </p>
@@ -59,20 +61,20 @@ export function AddModelModal(props: AddModelModalProps) {
             type="button"
             onClick={props.onClose}
           >
-            关闭
+            {t('common.close')}
           </button>
         </div>
 
         <div className="modal-body">
           <label className="field">
             <span className="label">
-              模型 ID <small>必填，例如 deepseek-chat</small>
+              {t('addModel.idLabel')} <small>{t('addModel.idHint')}</small>
             </span>
             <input
               id="f-add-model-name"
               type="text"
               value={name}
-              placeholder="输入模型 ID"
+              placeholder={t('addModel.placeholder')}
               spellCheck={false}
               autoComplete="off"
               autoFocus
@@ -81,17 +83,17 @@ export function AddModelModal(props: AddModelModalProps) {
             />
           </label>
           <p className="detail-note">
-            手动添加的模型会保存到当前 Provider 名下，无需先测试；之后可直接在表格中测试或深度识别。
+            {t('addModel.note')}
           </p>
           {error ? <div className="info-warning">{error}</div> : null}
         </div>
 
         <div className="modal-foot">
           <button className="btn" type="button" onClick={props.onClose}>
-            取消
+            {t('common.cancel')}
           </button>
           <button id="btn-submit-add-model" className="btn btn-accent" type="submit" disabled={saving}>
-            {saving ? '添加中…' : '添加'}
+            {saving ? t('addModel.adding') : t('addModel.add')}
           </button>
         </div>
       </form>

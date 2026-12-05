@@ -115,6 +115,47 @@ export interface McpTestResponse {
   record: McpCallRecord;
 }
 
+export interface PiAgentConfig {
+  providerId: string | null;
+  model: string;
+  mcpServerIds: string[];
+}
+
+export interface PiAgentSettingsResponse {
+  config: PiAgentConfig;
+}
+
+export interface PiAgentHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export type PiAgentStreamEvent =
+  | { type: 'status'; stage: 'mcp' }
+  | { type: 'warning'; message: string }
+  | { type: 'text_delta'; delta: string }
+  | {
+      type: 'tool_start';
+      callId: string;
+      name: string;
+      label: string;
+      serverName: string;
+    }
+  | {
+      type: 'tool_end';
+      callId: string;
+      name: string;
+      ok: boolean;
+      durationMs?: number;
+      message?: string;
+    }
+  | {
+      type: 'done';
+      text: string;
+      usage?: { input: number; output: number; total: number };
+    }
+  | { type: 'error'; message: string };
+
 export interface McpHistoryResponse {
   history: McpCallRecord[];
   total: number;

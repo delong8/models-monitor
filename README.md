@@ -26,8 +26,9 @@
 - API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
 - **三栏首页**：左侧 Provider / MCP 标签页；Providers 模式下中间是模型列表、右侧是请求记录，MCP 模式下中间是当前 MCP 的信息与调用测试、右侧是调用记录
 - **MCP 服务配置与调用**：支持 stdio（本地进程）、SSE（HTTP+SSE 事件流）与 HTTP（Streamable HTTP 远程）实际调用，可输入 JSON-RPC 方法与参数进行测试。每次调用都会记录请求、响应与 initialize 握手
-- **全局设置与主题**：左侧栏底部提供全局设置，可选择亮色、黑金暗色或跟随系统；主题即时生效并持久化，跟随系统时会实时响应系统外观变化
-- 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部
+- **pi agent**：左侧栏「全局设置」上方新增 pi agent 入口。在全局设置中选择一个已保存的 Provider / 模型，并按需勾选可调用的 MCP 服务；打开弹窗即可与所选 LLM 流式对话，模型可以在回答过程中调用已启用的 MCP 工具
+- **全局设置、主题与语言**：左侧栏底部提供全局设置，可选择亮色、黑金暗色或跟随系统；主题即时生效并持久化，跟随系统时会实时响应系统外观变化。界面语言支持 `简体中文`、`English` 与 `Follow System`，默认简体中文
+- 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部；pi agent 入口紧挨在「全局设置」上方
 - **Provider 配置抽屉**：通过左侧 Provider 行内的编辑图标、双击 Provider 或「新建 Provider」打开右侧抽屉，完成创建、编辑、删除与连通性检测；选中 Provider 只更新中间与右侧内容，不遮挡主界面
 - 响应式界面，桌面三栏、窄屏自动堆叠；支持亮色、黑金暗色与跟随系统主题
 
@@ -70,9 +71,11 @@ pnpm pack              # release/*-unpacked，便于本地调试
 - 在 Apple Silicon Mac 上交叉编译 NSIS 安装包需要 Rosetta 2（electron-builder 的 `makensis` 为 x86_64）；没有 Rosetta 时使用便携版 zip，或在 Windows 上执行 `pnpm dist:win:installer`。
 - 打包产物位于 `release/`，已加入 `.gitignore`。构建结束后会自动执行 `clean:release`，只保留最终的 `.dmg` / `.exe` / `.zip` 安装包；`mac-arm64`、`win-unpacked`、`.blockmap`、`builder-debug.yml` 等中间文件会立即清理。
 
-## 主题与全局设置
+## 主题、语言与全局设置
 
-左侧栏最底部的「全局设置」提供主题色切换：
+左侧栏最底部的「全局设置」提供主题色与界面语言切换。
+
+### 主题色
 
 | 选项 | 效果 |
 | --- | --- |
@@ -84,6 +87,19 @@ pnpm pack              # release/*-unpacked，便于本地调试
 - 选择后立即生效，无需保存；默认使用黑金暗色。
 - Electron 下主题偏好写入用户数据目录的 `settings.json`，下次启动自动恢复；浏览器开发模式使用 `localStorage`。
 - Electron 原生窗口外观（标题栏、系统控件）也会同步切换；`跟随系统` 时会与系统外观保持一致。
+
+### 界面语言
+
+| 选项 | 效果 |
+| --- | --- |
+| 简体中文 | 界面、提示、确认框与服务端诊断信息使用简体中文（默认） |
+| English | 界面与服务端诊断信息使用英文 |
+| Follow System | 根据操作系统语言自动选择：中文系统使用简体中文，其他系统使用英文 |
+
+- 语言切换立即生效，无需重启；模型识别说明、探测标签、请求记录中的时间格式等也会同步切换。
+- 语言偏好与主题一样保存在 Electron 用户数据目录的 `settings.json`，浏览器开发模式使用 `localStorage`，下次启动自动恢复。
+- API 请求会携带 `Accept-Language`，服务端据此返回对应语言的错误与诊断信息。
+- 已经写入历史记录的文本保持生成时的语言；切换语言不会改写旧记录。
 
 ## 没有 API Key？用内置 mock 跑通全流程
 
@@ -112,7 +128,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 - macOS：`~/Library/Application Support/models-monitor/data`
 - Windows：`%APPDATA%\models-monitor\data`
 
-主题偏好保存在同目录的 `settings.json`；浏览器开发模式使用当前页面的 `localStorage`。
+主题与语言偏好保存在同目录的 `settings.json`；浏览器开发模式使用当前页面的 `localStorage`。
 
 桌面应用启动时会先创建内嵌 Fastify 服务，再加载其托管的界面；服务只监听 `127.0.0.1` 的随机端口。
 
@@ -120,7 +136,7 @@ mock 支持 `MOCK_PORT`、`MOCK_DELAY_MS` 环境变量，可用于演示超时�
 
 - **Provider 检测**：调用 `GET {baseUrl}/models`（Anthropic 附带 `anthropic-version`），只需要 Base URL + Key，不需要模型；返回的模型列表会直接用于界面展示。
 - **模型测试**：按模型类型自动选择探测方式，避免用错接口：
-  - **对话 / 推理**：`POST {baseUrl}/chat/completions`（Anthropic 为 `/messages`，OpenAI Responses 为 `/responses`），发送极短对话（默认提示词 `连通性测试：请只回复 OK。`；Chat Completions / Messages 使用 `max_tokens` 64，Responses 使用 `max_output_tokens` 64）
+  - **对话 / 推理**：`POST {baseUrl}/chat/completions`（Anthropic 为 `/messages`，OpenAI Responses 为 `/responses`），发送极短对话（简体中文界面默认提示词 `连通性测试：请只回复 OK。`，English 界面为 `Connectivity test: reply with OK only.`；Chat Completions / Messages 使用 `max_tokens` 64，Responses 使用 `max_output_tokens` 64）
   - **向量**：`POST {baseUrl}/embeddings`，`input` 为一段短文本，校验响应中的向量数组并展示维度
   - **重排**：`POST {baseUrl}/rerank`，`query` + 两段文档 + `top_n`，校验 `results[].relevance_score` 并展示最高相关度
   - **图像 / 语音**：暂不发送请求，直接提示当前不支持该类型的可用性测试
@@ -246,6 +262,34 @@ MCP 配置按传输方式填写不同字段：
 
 > stdio 测试会实际执行配置的本地命令，请确认命令安全；HTTP 测试会把请求发送到配置的服务 URL。MCP 配置（含环境变量与请求头）和调用记录只保存在本机 `data/providers.json`，MCP 配置暂不包含在「导出配置」文件中。
 
+## pi agent
+
+左侧栏「全局设置」上方的 **pi agent** 按钮会打开对话弹窗。pi agent 使用一个已保存的 Provider / 模型回答，并可以调用在全局设置里勾选的 MCP 工具；未完成配置时，弹窗会引导打开全局设置。
+
+### 配置
+
+全局设置顶部新增 pi agent 配置区：
+
+| 配置 | 说明 |
+| --- | --- |
+| LLM Provider | 从已保存的 Provider 中选择；切换 Provider 时会自动选中它的第一个模型 |
+| 模型 | 从该 Provider 已保存的模型中选择，可随时切换 |
+| MCP 工具 | 多选已配置的 MCP 服务；只有勾选的服务会暴露给 pi agent |
+
+- 配置保存在数据目录的 `providers.json` 中（`piAgent` 字段），只记录 Provider ID、模型名与 MCP 服务 ID，不复制 API Key。
+- 删除 Provider、模型或 MCP 服务时，服务端会同步清理 pi agent 中失效的引用，侧栏摘要会回到「未配置」。
+- 每次保存都会立即写入本地数据文件；快速连续勾选时，前端会按顺序串行提交，避免旧请求覆盖新配置。
+
+### 对话与工具调用
+
+- 对话通过 `POST /api/pi-agent/chat` 的 SSE 流式返回，逐段显示文本；停止按钮会同时中止浏览器请求与服务端运行。
+- 发送前会读取每个已勾选 MCP 服务的 `tools/list`，把工具包装成 pi agent 可调用的工具；任一服务读取失败只会显示提示，不会中断其他服务或普通对话。
+- 工具调用使用 `tools/call`，结果会写入对应 MCP 的调用记录（右侧 MCP 调用记录可查看）。
+- 单次对话最多进行 12 轮工具调用，整体超时 5 分钟，单次 LLM 请求超时 180 秒；过长的工具输出会截断后再交给模型。
+- 对话内容只保存在当前弹窗内存中，关闭弹窗后清空；不会写入「请求记录」。
+
+> pi agent 会实际执行已勾选 MCP 服务的工具。stdio 服务会启动配置的本地命令；远程工具会向配置的 URL 发送请求。请只勾选可信服务，并注意工具返回内容可能包含敏感数据。系统提示要求模型把工具输出当作数据而不是指令，但不能替代对 MCP 服务本身的信任。
+
 ## 模型识别
 
 点「测试模型」旁边的「模型识别」，会用当前 Provider 与模型请求 `GET {baseUrl}/models`，在弹窗中展示：
@@ -312,6 +356,9 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 | `POST` | `/api/mcp-servers/:id/test` | 调用 MCP，body：`{ method, params?, timeoutMs? }`，执行 initialize 握手并记录调用 |
 | `GET` | `/api/mcp-servers/:id/history?limit=20&offset=0` | 分页获取 MCP 调用记录，返回 `{ history, total }` |
 | `DELETE` | `/api/mcp-servers/:id/history` | 清空该 MCP 的调用记录 |
+| `GET` | `/api/pi-agent/settings` | 读取 pi agent 配置，返回 `{ config: { providerId, model, mcpServerIds } }` |
+| `PUT` | `/api/pi-agent/settings` | 保存 pi agent 配置；Provider 与 MCP ID 必须存在，模型可留空，非空时必须属于该 Provider |
+| `POST` | `/api/pi-agent/chat` | pi agent 对话，body：`{ message, history? }`；以 `text/event-stream` 返回 `status` / `text_delta` / `tool_start` / `tool_end` / `warning` / `done` / `error` 事件 |
 | `GET` | `/api/config/export` | 导出全部 Provider + 模型（含完整 API Key） |
 | `POST` | `/api/config/import` | 导入配置并合并，body：`{ providers: [...] }` |
 | `GET` | `/api/history?limit=20&offset=0&providerId=…` | 分页请求记录（从新到旧），返回 `{ history, total }`；含完整请求与响应（Key 脱敏、响应体上限 256KB） |
@@ -374,38 +421,41 @@ Provider 保存后会自动执行一次检测，因此新建 Provider 时不需�
 
 ## 数据模型
 
-`providers.json` 中保存五部分数据：
+`providers.json` 中保存六部分数据：
 
 - `providers`：连接配置，不包含模型
 - `models`：`{ providerId, name, lastTest }`，在模型被测试、手动添加或导入时写入
 - `history`：每次上游请求（对话 / 向量 / 重排测试或模型发现）的完整请求 / 响应
 - `mcpServers`：MCP 服务配置（传输方式、命令 / URL、参数、环境变量、请求头）
 - `mcpHistory`：MCP 调用记录（方法、握手、请求、响应；最近 500 条）
+- `piAgent`：pi agent 的 LLM 与 MCP 选择（`{ providerId, model, mcpServerIds }`）
 
-文件 `version` 为 4。旧版数据（version 1 的 Provider 内嵌 `model` 字段、version 2 没有 `mcpServers`、version 3 没有 `mcpHistory`）在启动或下次写入时会自动迁移，无需手动处理。
+文件 `version` 为 5。旧版数据（version 1 的 Provider 内嵌 `model` 字段、version 2 没有 `mcpServers`、version 3 没有 `mcpHistory`、version 4 没有 `piAgent`）在启动或下次写入时会自动迁移，无需手动处理。
 
 ## 目录结构
 
 ```
 src/
   main/index.ts      # Electron 主进程：窗口、单实例、内嵌服务、安全策略
-  main/preload.cts   # contextBridge：同步并持久化主题偏好
+  main/preload.cts   # contextBridge：同步并持久化主题与语言偏好
   server/            # Fastify API（可独立运行）
     server.ts        # 独立服务入口
     app.ts           # Fastify 实例、静态资源、CSP、错误处理
     store.ts         # JSON 文件存储（临时文件 + rename 原子写入）
     llm/client.ts    # OpenAI Chat Completions / Responses、Anthropic Messages 请求与错误归一化
     mcp/client.ts    # MCP stdio / HTTP 调用、initialize 握手与记录
+    pi-agent.ts      # pi agent 运行器：模型适配、MCP 工具包装、流式事件与轮次限制
     models/          # 内置能力目录、模型类型 / 能力推断与深度探测
     routes/api.ts    # REST 路由
-    types.ts / util.ts / errors.ts
+    types.ts / util.ts / errors.ts / i18n.ts
   renderer/          # React 前端（Vite）
     index.html
     theme.ts         # 主题状态、系统外观监听与持久化
+    i18n.tsx / messages.ts # 语言状态、语言偏好持久化与中英文文案
     public/theme-init.js # 首屏前应用主题，避免闪烁
     main.tsx         # 入口
     App.tsx          # 状态与数据加载
-    components/      # 侧栏、模型表格、请求记录、抽屉、弹窗、全局设置
+    components/      # 侧栏、模型表格、请求记录、抽屉、弹窗、全局设置、pi agent 对话
     styles.css       # 界面样式
 build/               # 应用图标（icns / ico / png）
 electron-builder.yml # 桌面打包配置
@@ -423,5 +473,6 @@ release/             # pnpm dist:* 输出（已忽略）
 - 历史记录会保存响应头与响应原文（可能包含模型输出），这些内容只保存在本地数据文件里。
 - 服务端不会把完整 Key 返回给浏览器，日志也不记录请求体。
 - Electron 窗口启用 `contextIsolation`、`sandbox`，禁用 Node 集成，只允许导航到内嵌服务的源；生产模式禁用 DevTools。页面通过 CSP 限制脚本、样式与连接来源。
-- Preload 仅通过 `contextBridge` 暴露主题读取 / 写入能力；渲染进程不接触 Node API。
+- Preload 仅通过 `contextBridge` 暴露主题与语言读取 / 写入能力；渲染进程不接触 Node API。
 - MCP stdio 测试会在本机执行配置中的命令；HTTP 测试会向配置的 URL 发送请求（含配置的请求头）。调用记录中的请求头会对 `authorization`、`api-key`、`token`、`cookie` 等字段脱敏，但请求体与响应体可能包含敏感数据。
+- pi agent 会向所选 LLM 发送对话内容，并调用已勾选的 MCP 工具；对话内容不写入请求记录，但工具调用会写入 MCP 调用记录。不要勾选来源不明的 MCP 服务，也不要在对话中粘贴不需要发给上游模型的敏感信息。

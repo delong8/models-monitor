@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { McpCallRecord } from '../types';
 import { copyText, formatTime } from '../utils';
+import { useI18n } from '../i18n';
 
 interface McpCallDrawerProps {
   record: McpCallRecord;
@@ -31,6 +32,7 @@ function jsonText(value: unknown): string {
 }
 
 export function McpCallDrawer(props: McpCallDrawerProps) {
+  const { t } = useI18n();
   const { record } = props;
   const [copied, setCopied] = useState(false);
   const request = record.request;
@@ -40,12 +42,12 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
     if (!curl) return;
     const ok = await copyText(curl);
     if (!ok) {
-      props.notify('复制失败，请手动复制请求内容', 'error');
+      props.notify(t('mcpCall.copyFailed'), 'error');
       return;
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
-    props.notify('已复制 cURL（请求头中的密钥已脱敏）', 'ok');
+    props.notify(t('mcpCall.copied'), 'ok');
   };
 
   return (
@@ -60,7 +62,7 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
       <aside className="drawer-panel">
         <div className="drawer-head">
           <div>
-            <h2 id="mcp-call-title">MCP 调用详情</h2>
+            <h2 id="mcp-call-title">{t('mcpCall.title')}</h2>
             <p className="drawer-sub">
               {record.mcpServerName} · {record.method} · {formatTime(record.testedAt)}
             </p>
@@ -73,7 +75,7 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
                 type="button"
                 onClick={copyCurl}
               >
-                {copied ? '已复制' : '复制 cURL'}
+                {copied ? t('detail.copied') : t('detail.copyCurl')}
               </button>
             ) : null}
             <button
@@ -82,17 +84,17 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
               type="button"
               onClick={props.onClose}
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
         </div>
 
         <div className="drawer-body">
           <section className="detail-section">
-            <h3>结果</h3>
+            <h3>{t('mcpCall.result')}</h3>
             <div className="detail-status">
               <span className={record.ok ? 'ok-badge' : 'fail-badge'}>
-                {record.ok ? '✓ 成功' : '✕ 失败'}
+                {record.ok ? t('mcpCall.ok') : t('mcpCall.fail')}
               </span>
               <span>{record.method}</span>
               <span>{Number(record.latencyMs) || 0} ms</span>
@@ -105,17 +107,21 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
             {record.error ? <p className="error-text">{record.error}</p> : null}
             {record.handshake ? (
               <dl className="detail-grid">
-                <dt>initialize</dt>
-                <dd>{record.handshake.ok ? '成功' : record.handshake.error ?? '失败'}</dd>
+                <dt>{t('mcpCall.initialize')}</dt>
+                <dd>
+                  {record.handshake.ok
+                    ? t('mcpCall.success')
+                    : record.handshake.error ?? t('mcpCall.failure')}
+                </dd>
                 {record.handshake.protocolVersion ? (
                   <>
-                    <dt>协议版本</dt>
+                    <dt>{t('mcpCall.protocolVersion')}</dt>
                     <dd>{record.handshake.protocolVersion}</dd>
                   </>
                 ) : null}
                 {record.handshake.sessionId ? (
                   <>
-                    <dt>会话 ID</dt>
+                    <dt>{t('mcpCall.sessionId')}</dt>
                     <dd>{record.handshake.sessionId}</dd>
                   </>
                 ) : null}
@@ -127,25 +133,25 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
           </section>
 
           <section className="detail-section">
-            <h3>请求</h3>
+            <h3>{t('mcpCall.request')}</h3>
             <dl className="detail-grid">
-              <dt>传输</dt>
+              <dt>{t('mcpCall.transport')}</dt>
               <dd>{request.transport}</dd>
               {request.httpMethod ? (
                 <>
-                  <dt>方法</dt>
+                  <dt>{t('mcpCall.method')}</dt>
                   <dd>{request.httpMethod}</dd>
                 </>
               ) : null}
               {request.url ? (
                 <>
-                  <dt>URL</dt>
+                  <dt>{t('detail.url')}</dt>
                   <dd>{request.url}</dd>
                 </>
               ) : null}
               {request.command ? (
                 <>
-                  <dt>命令</dt>
+                  <dt>{t('mcpCall.command')}</dt>
                   <dd>
                     {request.command} {(request.args ?? []).join(' ')}
                   </dd>
@@ -155,7 +161,7 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
 
             {request.headers && Object.keys(request.headers).length > 0 ? (
               <>
-                <h4 className="mcp-drawer-label">请求头</h4>
+                <h4 className="mcp-drawer-label">{t('mcpCall.requestHeaders')}</h4>
                 <div className="detail-headers">
                   {Object.entries(request.headers).map(([name, value]) => (
                     <div className="detail-header-row" key={name}>
@@ -167,17 +173,17 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
               </>
             ) : null}
 
-            <h4 className="mcp-drawer-label">JSON-RPC 请求</h4>
+            <h4 className="mcp-drawer-label">{t('mcpCall.jsonRpcRequest')}</h4>
             <pre className="detail-block">
               {request.rawBody ?? jsonText(request.body) ?? ''}
             </pre>
           </section>
 
           <section className="detail-section">
-            <h3>响应</h3>
+            <h3>{t('mcpCall.response')}</h3>
             {record.responseHeaders && Object.keys(record.responseHeaders).length > 0 ? (
               <>
-                <h4 className="mcp-drawer-label">响应头</h4>
+                <h4 className="mcp-drawer-label">{t('mcpCall.responseHeaders')}</h4>
                 <div className="detail-headers">
                   {Object.entries(record.responseHeaders).map(([name, value]) => (
                     <div className="detail-header-row" key={name}>
@@ -189,9 +195,12 @@ export function McpCallDrawer(props: McpCallDrawerProps) {
               </>
             ) : null}
             <h4 className="mcp-drawer-label">
-              响应原文{record.responseTruncated ? '（已截断）' : ''}
+              {t('mcpCall.responseBody')}
+              {record.responseTruncated ? t('mcpCall.truncated') : ''}
             </h4>
-            <pre className="detail-block">{record.responseBody || '（无响应内容）'}</pre>
+            <pre className="detail-block">
+              {record.responseBody || t('mcpCall.noResponse')}
+            </pre>
           </section>
         </div>
       </aside>

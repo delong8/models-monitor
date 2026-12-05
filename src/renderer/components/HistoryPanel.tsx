@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { PublicProvider, TestRecord } from '../types';
 import { formatShortTime, requestTypeLabel } from '../utils';
+import { useI18n } from '../i18n';
 
 interface HistoryPanelProps {
   recordList: TestRecord[];
@@ -16,6 +17,7 @@ interface HistoryPanelProps {
 const PAGE_SIZE = 20;
 
 export function HistoryPanel(props: HistoryPanelProps) {
+  const { t } = useI18n();
   const listRef = useRef<HTMLUListElement>(null);
   const positionsRef = useRef(new Map<string, number>());
   const contextRef = useRef('');
@@ -69,7 +71,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
   return (
     <aside className="panel history-panel">
       <div className="panel-head">
-        <h2>请求记录</h2>
+        <h2>{t('history.title')}</h2>
         <span id="history-count" className="badge">
           {props.total}
         </span>
@@ -77,16 +79,18 @@ export function HistoryPanel(props: HistoryPanelProps) {
           id="btn-clear-history"
           className="btn btn-sm btn-danger"
           type="button"
-          title="清空当前 Provider 的请求记录"
+          title={t('history.clearTitle')}
           hidden={!props.provider}
           disabled={!props.provider || props.total === 0}
           onClick={props.onClear}
         >
-          清空
+          {t('history.clear')}
         </button>
       </div>
       <p id="history-provider" className="panel-sub">
-        {props.provider ? `${props.provider.name} · 共 ${props.total} 条` : '选择 Provider 查看其请求记录'}
+        {props.provider
+          ? t('history.subtitle', { name: props.provider.name, total: props.total })
+          : t('history.selectProvider')}
       </p>
 
       <ul id="history-list" className="history-list" ref={listRef}>
@@ -96,8 +100,16 @@ export function HistoryPanel(props: HistoryPanelProps) {
           const latency = Number(record.result?.latencyMs) || 0;
           const detail =
             record.type === 'model-list'
-              ? `${typeLabel} · ${record.result?.models?.length ?? 0} 个模型 · ${latency} ms`
-              : `${typeLabel} · ${record.model ?? record.result?.model ?? '未知模型'} · ${latency} ms`;
+              ? t('history.modelListDetail', {
+                  type: typeLabel,
+                  count: record.result?.models?.length ?? 0,
+                  latency,
+                })
+              : t('history.modelDetail', {
+                  type: typeLabel,
+                  model: record.model ?? record.result?.model ?? t('common.unknown'),
+                  latency,
+                });
 
           return (
             <li
@@ -106,7 +118,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
               data-history-id={record.id}
               tabIndex={0}
               role="button"
-              title="查看请求详情"
+              title={t('history.viewDetail')}
               onClick={() => props.onOpen(record)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -120,7 +132,9 @@ export function HistoryPanel(props: HistoryPanelProps) {
                 <strong>{record.providerName}</strong>
                 <span>{detail}</span>
                 {ok ? null : (
-                  <span className="history-error">{record.result?.error ?? '未知错误'}</span>
+                  <span className="history-error">
+                    {record.result?.error ?? t('common.unknownError')}
+                  </span>
                 )}
               </div>
               <time>
@@ -136,7 +150,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
         className={`empty-state${props.recordList.length > 0 ? ' hidden' : ''}`}
       >
         <p className="muted">
-          {props.provider ? '该 Provider 还没有请求记录' : '选择 Provider 查看其请求记录'}
+          {props.provider ? t('history.empty') : t('history.selectProvider')}
         </p>
       </div>
 
@@ -148,10 +162,14 @@ export function HistoryPanel(props: HistoryPanelProps) {
           disabled={props.page <= 1}
           onClick={() => props.onPage(props.page - 1)}
         >
-          上一页
+          {t('common.previous')}
         </button>
         <span id="history-page-info" className="pager-info">
-          第 {props.page} / {totalPages} 页 · 共 {props.total} 条
+          {t('history.page', {
+            page: props.page,
+            totalPages,
+            total: props.total,
+          })}
         </span>
         <button
           id="history-next"
@@ -160,7 +178,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
           disabled={props.page >= totalPages}
           onClick={() => props.onPage(props.page + 1)}
         >
-          下一页
+          {t('common.next')}
         </button>
       </div>
     </aside>

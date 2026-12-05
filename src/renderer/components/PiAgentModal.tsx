@@ -1,0 +1,549 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { errorMessage } from '../api';
+import { useI18n } from '../i18n';
+import type {
+  McpServerConfig,
+  PiAgentConfig,
+  PiAgentHistoryMessage,
+  PiAgentStreamEvent,
+  PublicProvider,
+} from '../types';
+
+interface PiAgentModalProps {
+  config: PiAgentConfig;
+  providers: PublicProvider[];
+  mcpServers: McpServerConfig[];
+  onClose: () => void;
+  onOpenSettings: () => void;
+}
+
+interface ChatTool {
+  id: string;
+  label: string;
+  serverName: string;
+  status: 'running' | 'ok' | 'error';
+  durationMs?: number;
+  message?: string;
+}
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tools: ChatTool[];
+  warnings: string[];
+  error?: string;
+  stopped?: boolean;
+  streaming?: boolean;
+  usage?: { input: number; output: number; total: number };
+}
+
+let messageSeq = 0;
+const MAX_HISTORY_MESSAGES = 60;
+const MAX_HISTORY_CHARS = 300_000;
+const MAX_HISTORY_ITEM_CHARS = 50_000;
+const MAX_INPUT_CHARS = 100_000;
+
+function nextId(prefix: string): string {
+  messageSeq += 1;
+  return prefix + '-' + Date.now() + '-' + messageSeq;
+}
+
+function parseSseBlock(block: string): string | null {
+  const lines = block.split(/\r?\n/);
+  const data: string[] = [];
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    data.push(line.slice(5).replace(/^\s/, ''));
+  }
+  return data.length > 0 ? data.join('\n') : null;
+}
+
+async function readEventStream(
+  response: Response,
+  onEvent: (event: PiAgentStreamEvent) => void,
+  emptyError: string,
+): Promise<void> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error(emptyError);
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const consume = (text: string) => {
+    buffer += text;
+    while (true) {
+      const match = /\r?\n\r?\n/.exec(buffer);
+      if (!match) break;
+      const block = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
+      const data = parseSseBlock(block);
+      if (!data) continue;
+      try {
+        onEvent(JSON.parse(data) as PiAgentStreamEvent);
+      } catch {
+        // Ignore malformed keep-alive or partial data.
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      consume(decoder.decode(chunk.value, { stream: true }));
+    }
+    consume(decoder.decode());
+    const rest = parseSseBlock(buffer);
+    if (rest) {
+      try {
+        onEvent(JSON.parse(rest) as PiAgentStreamEvent);
+      } catch {
+        // Ignore an incomplete trailing event.
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function PiAgentModal(props: PiAgentModalProps) {
+  const { t, language } = useI18n();
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [stage, setStage] = useState<'mcp' | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+
+  const provider = useMemo(
+    () => props.providers.find((entry) => entry.id === props.config.providerId) ?? null,
+    [props.providers, props.config.providerId],
+  );
+  const configured = Boolean(provider && props.config.model);
+  const selectedMcp = useMemo(
+    () =>
+      props.mcpServers.filter((server) => props.config.mcpServerIds.includes(server.id)),
+    [props.mcpServers, props.config.mcpServerIds],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [messages, stage]);
+
+  const updateAssistant = (id: string, patch: Partial<ChatMessage>) => {
+    if (!mountedRef.current) return;
+    setMessages((prev) =>
+      prev.map((message) => (message.id === id ? { ...message, ...patch } : message)),
+    );
+  };
+
+  const updateTool = (messageId: string, toolId: string, patch: Partial<ChatTool>) => {
+    if (!mountedRef.current) return;
+    setMessages((prev) =>
+      prev.map((message) => {
+        if (message.id !== messageId) return message;
+        return {
+          ...message,
+          tools: message.tools.map((tool) =>
+            tool.id === toolId ? { ...tool, ...patch } : tool,
+          ),
+        };
+      }),
+    );
+  };
+
+  const addTool = (messageId: string, tool: ChatTool) => {
+    if (!mountedRef.current) return;
+    setMessages((prev) =>
+      prev.map((message) =>
+        message.id === messageId
+          ? { ...message, tools: [...message.tools, tool] }
+          : message,
+      ),
+    );
+  };
+
+  const send = async () => {
+    const text = input.trim();
+    if (!text || streaming) return;
+    if (!configured || !provider) return;
+
+    const history: PiAgentHistoryMessage[] = [];
+    let historyBudget = MAX_HISTORY_CHARS;
+    // Keep the newest messages first while trimming to the server's body limit.
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (history.length >= MAX_HISTORY_MESSAGES || historyBudget <= 0) break;
+      const message = messages[index];
+      const content = message.content.trim();
+      if (!content) continue;
+      const slice = content.slice(0, Math.min(MAX_HISTORY_ITEM_CHARS, historyBudget));
+      if (!slice) continue;
+      history.push({ role: message.role, content: slice });
+      historyBudget -= slice.length;
+    }
+    history.reverse();
+
+    const assistantId = nextId('assistant');
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: nextId('user'),
+        role: 'user',
+        content: text,
+        tools: [],
+        warnings: [],
+      },
+      {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        tools: [],
+        warnings: [],
+        streaming: true,
+      },
+    ]);
+    setInput('');
+    setStreaming(true);
+    setStage('mcp');
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let content = '';
+    let failed = false;
+
+    try {
+      const response = await fetch('/api/pi-agent/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'Accept-Language': language,
+        },
+        body: JSON.stringify({ message: text, history }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const raw = await response.text();
+        let detail = '';
+        try {
+          const parsed = JSON.parse(raw) as { error?: unknown };
+          detail = typeof parsed.error === 'string' ? parsed.error : '';
+        } catch {
+          detail = raw;
+        }
+        throw new Error(detail || t('piAgent.httpError', { status: response.status }));
+      }
+
+      await readEventStream(response, (event) => {
+        if (!mountedRef.current) return;
+        if (event.type === 'status') {
+          setStage(event.stage);
+          return;
+        }
+        if (event.type === 'warning') {
+          setMessages((prev) =>
+            prev.map((message) => {
+              if (message.id !== assistantId) return message;
+              return { ...message, warnings: [...message.warnings, event.message] };
+            }),
+          );
+          return;
+        }
+        if (event.type === 'text_delta') {
+          content += event.delta;
+          setStage(null);
+          updateAssistant(assistantId, { content });
+          return;
+        }
+        if (event.type === 'tool_start') {
+          setStage(null);
+          addTool(assistantId, {
+            id: event.callId,
+            label: event.label,
+            serverName: event.serverName,
+            status: 'running',
+          });
+          return;
+        }
+        if (event.type === 'tool_end') {
+          const patch: Partial<ChatTool> = {
+            status: event.ok ? 'ok' : 'error',
+          };
+          if (event.durationMs !== undefined) patch.durationMs = event.durationMs;
+          if (event.message) patch.message = event.message;
+          updateTool(assistantId, event.callId, patch);
+          return;
+        }
+        if (event.type === 'done') {
+          content = event.text || content;
+          updateAssistant(assistantId, {
+            content: content.trim() ? content : t('piAgent.emptyReply'),
+            streaming: false,
+            ...(event.usage ? { usage: event.usage } : {}),
+          });
+          setStage(null);
+          return;
+        }
+        if (event.type === 'error') {
+          failed = true;
+          updateAssistant(assistantId, {
+            error: event.message,
+            streaming: false,
+          });
+          setStage(null);
+        }
+      }, t('piAgent.emptyStream'));
+
+      if (!failed) {
+        setMessages((prev) =>
+          prev.map((message) =>
+            message.id === assistantId ? { ...message, streaming: false } : message,
+          ),
+        );
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        updateAssistant(assistantId, { streaming: false, stopped: true });
+      } else {
+        updateAssistant(assistantId, {
+          streaming: false,
+          error: t('piAgent.streamFailed', { error: errorMessage(error) }),
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setStreaming(false);
+        setStage(null);
+        abortRef.current = null;
+      }
+    }
+  };
+
+  const stop = () => {
+    abortRef.current?.abort();
+  };
+
+  const clear = () => {
+    if (streaming) return;
+    setMessages([]);
+    setStage(null);
+  };
+
+  const summary = provider
+    ? t('piAgent.config', { provider: provider.name, model: props.config.model })
+    : t('piAgent.sidebarUnconfigured');
+
+  return (
+    <div
+      id="pi-agent-modal"
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pi-agent-title"
+    >
+      <div className="modal-backdrop" onClick={props.onClose} />
+      <div className="modal-card pi-agent-card">
+        <div className="modal-head pi-agent-head">
+          <div className="pi-agent-heading">
+            <h2 id="pi-agent-title">
+              <span className="pi-agent-mark" aria-hidden="true">
+                π
+              </span>
+              {t('piAgent.title')}
+            </h2>
+            <p className="modal-sub">{summary}</p>
+            <p className="modal-sub pi-agent-sub">
+              {selectedMcp.length > 0
+                ? t('piAgent.configMcp', { count: selectedMcp.length })
+                : t('piAgent.noMcp')}
+            </p>
+          </div>
+          <div className="pi-agent-head-actions">
+            <button
+              id="btn-clear-pi-agent"
+              className="btn btn-sm"
+              type="button"
+              disabled={messages.length === 0 || streaming}
+              onClick={clear}
+            >
+              {t('piAgent.clear')}
+            </button>
+            <button
+              id="btn-close-pi-agent"
+              className="btn btn-sm"
+              type="button"
+              onClick={props.onClose}
+            >
+              {t('common.close')}
+            </button>
+          </div>
+        </div>
+
+        {!configured ? (
+          <div className="pi-agent-config-banner">
+            <div>
+              <strong>{t('piAgent.notConfiguredTitle')}</strong>
+              <p>{t('piAgent.notConfiguredBody')}</p>
+            </div>
+            <button
+              id="btn-pi-agent-settings"
+              className="btn btn-primary"
+              type="button"
+              onClick={props.onOpenSettings}
+            >
+              {t('piAgent.openSettings')}
+            </button>
+          </div>
+        ) : null}
+
+        <div className="pi-agent-messages" ref={scrollRef} aria-live="polite">
+          {configured && messages.length === 0 ? (
+            <div className="pi-agent-empty">
+              <span className="pi-agent-empty-mark" aria-hidden="true">
+                π
+              </span>
+              <h3>{t('piAgent.emptyTitle')}</h3>
+              <p>{t('piAgent.emptyBody')}</p>
+              {selectedMcp.length === 0 ? <p>{t('piAgent.noMcp')}</p> : null}
+            </div>
+          ) : null}
+
+          {messages.map((message) => (
+            <div
+              key={message.id}
+              className={
+                'pi-agent-message ' +
+                message.role +
+                (message.streaming ? ' streaming' : '')
+              }
+            >
+              <div className="pi-agent-message-role">
+                {message.role === 'user' ? t('piAgent.you') : t('piAgent.assistant')}
+              </div>
+              <div className="pi-agent-bubble">
+                {message.content ? (
+                  <div className="pi-agent-text">{message.content}</div>
+                ) : null}
+
+                {message.streaming && !message.content ? (
+                  <div className="pi-agent-pending">
+                    {stage === 'mcp' ? (
+                      <span>{t('piAgent.mcpStage')}</span>
+                    ) : (
+                      <span className="pi-agent-typing" aria-label={t('piAgent.thinking')}>
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+
+                {message.tools.length > 0 ? (
+                  <div className="pi-agent-tools">
+                    {message.tools.map((tool) => (
+                      <div
+                        key={tool.id}
+                        className={'pi-agent-tool ' + tool.status}
+                        title={tool.message ?? tool.label}
+                      >
+                        <span className="pi-agent-tool-dot" />
+                        <span className="pi-agent-tool-label">{tool.label}</span>
+                        <span className="pi-agent-tool-status">
+                          {tool.status === 'running'
+                            ? t('piAgent.toolRunning')
+                            : tool.status === 'ok'
+                              ? t('piAgent.toolOk')
+                              : t('piAgent.toolFailed')}
+                        </span>
+                        {tool.durationMs !== undefined ? (
+                          <span className="pi-agent-tool-time">{tool.durationMs} ms</span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {message.warnings.map((warning, index) => (
+                  <p className="pi-agent-warning" key={message.id + '-warn-' + index}>
+                    <strong>{t('piAgent.warning')}:</strong> {warning}
+                  </p>
+                ))}
+
+                {message.error ? <p className="pi-agent-error">{message.error}</p> : null}
+
+                {message.stopped ? (
+                  <p className="pi-agent-stopped">{t('piAgent.stopped')}</p>
+                ) : null}
+
+                {message.role === 'assistant' && message.usage ? (
+                  <p className="pi-agent-usage">
+                    {t('piAgent.usage', {
+                      input: message.usage.input,
+                      output: message.usage.output,
+                    })}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ))}
+          <div className="pi-agent-scroll-anchor" />
+        </div>
+
+        <div className="pi-agent-compose">
+          <textarea
+            id="pi-agent-input"
+            value={input}
+            rows={3}
+            maxLength={MAX_INPUT_CHARS}
+            disabled={!configured}
+            placeholder={t('piAgent.placeholder')}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.shiftKey) return;
+              if (event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void send();
+            }}
+          />
+          <div className="pi-agent-compose-foot">
+            <span className="pi-agent-hint">{t('piAgent.enterHint')}</span>
+            {streaming ? (
+              <button
+                id="btn-stop-pi-agent"
+                className="btn btn-sm"
+                type="button"
+                onClick={stop}
+              >
+                {t('piAgent.stop')}
+              </button>
+            ) : (
+              <button
+                id="btn-send-pi-agent"
+                className="btn btn-primary"
+                type="button"
+                disabled={!configured || !input.trim()}
+                onClick={() => void send()}
+              >
+                {t('piAgent.send')}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
