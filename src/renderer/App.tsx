@@ -454,12 +454,18 @@ export function App() {
   };
 
   const handleSaved = (saved: PublicProvider) => {
+    const wasCreating = configProviderId === null;
     setProviders((prev) =>
       prev.some((provider) => provider.id === saved.id)
         ? prev.map((provider) => (provider.id === saved.id ? saved : provider))
         : [saved, ...prev],
     );
-    setConfigProviderId(saved.id);
+    if (wasCreating) {
+      setConfigOpen(false);
+      setConfigProviderId(null);
+    } else {
+      setConfigProviderId(saved.id);
+    }
     notify('Provider 已保存', 'ok');
 
     if (selectedId === saved.id) {
