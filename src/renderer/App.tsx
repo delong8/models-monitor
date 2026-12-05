@@ -1123,9 +1123,11 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
+        {/* Both branches keep an explicit key so a tab switch swaps the whole
+            grid cell instead of reconciling across the two panel types. */}
         {sidebarTab === 'mcp' ? (
           <McpPanel
-            key={selectedMcp?.id ?? 'empty-mcp'}
+            key={`mcp:${selectedMcp?.id ?? 'empty-mcp'}`}
             server={selectedMcp}
             method={mcpMethod}
             paramsText={mcpParamsText}
@@ -1143,6 +1145,7 @@ export function App() {
           />
         ) : (
           <ModelsPanel
+            key="models"
             provider={selectedProvider}
             names={mergedModels.names}
             savedModels={mergedModels.saved}
@@ -1189,7 +1192,7 @@ export function App() {
 
         {sidebarTab === 'mcp' ? (
           <McpHistoryPanel
-            key={selectedMcp?.id ?? 'empty-mcp-history'}
+            key={`mcp-history:${selectedMcp?.id ?? 'empty-mcp-history'}`}
             server={selectedMcp}
             records={mcpHistory}
             total={mcpHistoryTotal}
@@ -1204,6 +1207,7 @@ export function App() {
           />
         ) : (
           <HistoryPanel
+            key="history"
             recordList={history}
             total={historyTotal}
             page={historyPage}
