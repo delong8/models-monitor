@@ -62,6 +62,18 @@ function maskHeaders(headers: Record<string, string>): Record<string, string> {
   return result;
 }
 
+function maskUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    for (const key of parsed.searchParams.keys()) {
+      if (SECRET_HEADER.test(key)) parsed.searchParams.set(key, '***');
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 function responseHeaders(headers: Headers): Record<string, string> {
   const result: Record<string, string> = {};
   headers.forEach((value, key) => {
@@ -228,6 +240,25 @@ function httpRequestDetail(
   };
 }
 
+function httpStatusError(action: string, exchange: HttpExchange): string {
+  if (exchange.status === 405) {
+    const allow = exchange.headers.allow ? '，Allow: ' + exchange.headers.allow : '';
+    return (
+      action +
+      '失败（HTTP 405' +
+      allow +
+      '）：该地址不接受 POST，可能是 SSE 端点；请将传输方式改为 SSE。'
+    );
+  }
+  return (
+    action +
+    '失败（HTTP ' +
+    exchange.status +
+    '）：' +
+    (exchange.rawBody.slice(0, 300) || '空响应')
+  );
+}
+
 async function testHttp(
   server: McpServerConfig,
   options: McpTestOptions,
@@ -277,10 +308,10 @@ async function testHttp(
     };
 
     if (!handshake.ok) {
-      const statusMessage = `HTTP ${initExchange.status}`;
       error =
-        initError ??
-        `initialize 失败（${statusMessage}）：${initExchange.rawBody.slice(0, 300) || '空响应'}`;
+        initExchange.status >= 200 && initExchange.status < 300
+          ? (initError ?? httpStatusError('initialize ', initExchange))
+          : httpStatusError('initialize ', initExchange);
       finalExchange = initExchange;
       finalRequest = initialize;
       finalHeaders = baseHeaders;
@@ -323,7 +354,7 @@ async function testHttp(
       finalHeaders = sessionHeaders;
       if (rpcError) error = rpcError;
       else if (exchange.status < 200 || exchange.status >= 300) {
-        error = `HTTP ${exchange.status}：${exchange.rawBody.slice(0, 300) || '空响应'}`;
+        error = httpStatusError('调用', exchange);
       }
     }
   } catch (err) {
@@ -358,24 +389,327 @@ async function testHttp(
   };
 }
 
-function testSse(
+interface SseEvent {
+  event: string;
+  data: string;
+}
+
+type SseBody = NonNullable<Response['body']>;
+
+function parseSseBlock(block: string): SseEvent | null {
+  let event = 'message';
+  const data: string[] = [];
+
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? '' : line.slice(colon + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') event = value || 'message';
+    else if (field === 'data') data.push(value);
+  }
+
+  if (data.length === 0) return null;
+  return { event, data: data.join('\n') };
+}
+
+async function* readSseEvents(body: SseBody): AsyncGenerator<SseEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      while (true) {
+        const separator = /\r?\n\r?\n/.exec(buffer);
+        if (!separator || separator.index === undefined) break;
+        const block = buffer.slice(0, separator.index);
+        buffer = buffer.slice(separator.index + separator[0].length);
+        const event = parseSseBlock(block);
+        if (event) yield event;
+      }
+    }
+
+    buffer += decoder.decode();
+    const last = parseSseBlock(buffer);
+    if (last) yield last;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+interface SseChannel {
+  next(predicate: (event: SseEvent) => boolean, description: string): Promise<SseEvent>;
+}
+
+function createSseChannel(body: SseBody): SseChannel {
+  const events: SseEvent[] = [];
+  const waiters = new Set<() => void>();
+  let done = false;
+  let failure: Error | undefined;
+
+  const wake = () => {
+    const pending = [...waiters];
+    waiters.clear();
+    for (const waiter of pending) waiter();
+  };
+
+  void (async () => {
+    try {
+      for await (const event of readSseEvents(body)) {
+        events.push(event);
+        wake();
+      }
+    } catch (err) {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        failure = err instanceof Error ? err : new Error(String(err));
+      }
+    } finally {
+      done = true;
+      wake();
+    }
+  })();
+
+  return {
+    next(predicate, description) {
+      let index = 0;
+      return new Promise<SseEvent>((resolve, reject) => {
+        const check = () => {
+          for (; index < events.length; index += 1) {
+            const event = events[index];
+            if (event && predicate(event)) {
+              resolve(event);
+              return;
+            }
+          }
+          if (failure) {
+            reject(failure);
+            return;
+          }
+          if (done) {
+            reject(new Error('SSE 连接已关闭（' + description + '）'));
+            return;
+          }
+          waiters.add(check);
+        };
+        check();
+      });
+    },
+  };
+}
+
+interface SsePostResult {
+  status: number;
+  rawBody: string;
+}
+
+async function postSseMessage(
+  url: string,
+  body: JsonRpcRequest | Record<string, unknown>,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<SsePostResult> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+    redirect: 'follow',
+  });
+  return { status: response.status, rawBody: await response.text() };
+}
+
+async function waitForSseResponse(
+  channel: SseChannel,
+  id: number,
+  description: string,
+): Promise<JsonRpcResponse> {
+  const event = await channel.next((candidate) => {
+    return parseMessages(candidate.data).some((message) => message.id === id);
+  }, description);
+  const response = pickResponse(parseMessages(event.data), id);
+  if (!response) throw new Error('未收到 ' + description + ' 的 JSON-RPC 响应');
+  return response;
+}
+
+async function testSse(
   server: McpServerConfig,
   options: McpTestOptions,
   startedAt: number,
-): McpCallOutcome {
-  const headers = { ...server.headers, accept: 'text/event-stream' };
+): Promise<McpCallOutcome> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const getHeaders: Record<string, string> = {
+    ...server.headers,
+    accept: 'text/event-stream',
+    'user-agent': 'models-monitor/0.2',
+  };
+  const postHeaders: Record<string, string> = {
+    ...server.headers,
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'user-agent': 'models-monitor/0.2',
+  };
+
+  let handshake: McpHandshake | undefined;
+  let endpointUrl: string | undefined;
+  let finalRequest: JsonRpcRequest | undefined;
+  let finalResponse: JsonRpcResponse | undefined;
+  let streamStatus: number | undefined;
+  let postStatus: number | undefined;
+  let responseHeaderMap: Record<string, string> | undefined;
+  let error: string | undefined;
+
+  try {
+    const stream = await fetch(server.url, {
+      method: 'GET',
+      headers: getHeaders,
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+    streamStatus = stream.status;
+    responseHeaderMap = responseHeaders(stream.headers);
+    if (stream.status < 200 || stream.status >= 300 || !stream.body) {
+      const detail = await stream.text().catch(() => '');
+      throw new Error(
+        'SSE 连接失败（HTTP ' + stream.status + '）：' + (detail.slice(0, 300) || '空响应'),
+      );
+    }
+
+    const channel = createSseChannel(stream.body);
+    const endpointEvent = await channel.next(
+      (event) => event.event === 'endpoint',
+      '等待 endpoint 事件',
+    );
+    const endpoint = endpointEvent.data.trim();
+    if (!endpoint) throw new Error('SSE endpoint 事件未提供消息端点');
+    endpointUrl = new URL(endpoint, stream.url || server.url).toString();
+
+    const initialize = initRequest();
+    finalRequest = initialize;
+    const initPost = await postSseMessage(
+      endpointUrl,
+      initialize,
+      postHeaders,
+      controller.signal,
+    );
+    postStatus = initPost.status;
+    if (initPost.status < 200 || initPost.status >= 300) {
+      throw new Error(
+        'initialize 失败（HTTP ' +
+          initPost.status +
+          '）：' +
+          (initPost.rawBody.slice(0, 300) || '空响应'),
+      );
+    }
+
+    const initResponse = await waitForSseResponse(channel, 1, 'initialize');
+    finalResponse = initResponse;
+    const initError = rpcErrorMessage(initResponse);
+    const initResult =
+      initResponse.result && typeof initResponse.result === 'object'
+        ? (initResponse.result as Record<string, unknown>)
+        : undefined;
+    const protocolVersion =
+      typeof initResult?.protocolVersion === 'string'
+        ? initResult.protocolVersion
+        : PROTOCOL_VERSION;
+
+    handshake = {
+      ok: !initError,
+      protocolVersion,
+      ...(initResult?.serverInfo !== undefined ? { serverInfo: initResult.serverInfo } : {}),
+      ...(initError ? { error: initError } : {}),
+    };
+
+    if (initError) {
+      error = initError;
+    } else if (options.method !== 'initialize') {
+      try {
+        await postSseMessage(
+          endpointUrl,
+          { jsonrpc: '2.0', method: 'notifications/initialized' },
+          postHeaders,
+          controller.signal,
+        );
+      } catch {
+        // Some servers do not require the notification; continue to the actual call.
+      }
+
+      const request = buildRequest(2, options.method, options.params);
+      const exchange = await postSseMessage(
+        endpointUrl,
+        request,
+        postHeaders,
+        controller.signal,
+      );
+      postStatus = exchange.status;
+      if (exchange.status < 200 || exchange.status >= 300) {
+        throw new Error(
+          '调用失败（HTTP ' +
+            exchange.status +
+            '）：' +
+            (exchange.rawBody.slice(0, 300) || '空响应'),
+        );
+      }
+
+      finalRequest = request;
+      finalResponse = await waitForSseResponse(channel, 2, options.method);
+      const rpcError = rpcErrorMessage(finalResponse);
+      if (rpcError) error = rpcError;
+    }
+  } catch (err) {
+    error = timedOut
+      ? '请求超时（' + timeoutMs + ' ms）'
+      : err instanceof Error
+        ? err.message
+        : String(err);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+
+  const finalStatus = postStatus ?? streamStatus;
+  const body = finalRequest ?? buildRequest(2, options.method, options.params);
+  const request: McpCallRequestDetail = {
+    transport: 'sse',
+    httpMethod: 'POST',
+    url: maskUrl(endpointUrl ?? server.url),
+    headers: maskHeaders(postHeaders),
+    body,
+    rawBody: JSON.stringify(body),
+  };
+  const rawResponse = finalResponse ? JSON.stringify(finalResponse) : '';
+  const truncated = truncateBody(rawResponse);
+
   return {
-    ok: false,
+    ok: !error,
     testedAt: new Date(startedAt).toISOString(),
-    latencyMs: 0,
+    latencyMs: Date.now() - startedAt,
     method: options.method,
-    error: 'SSE 传输的调用测试暂未支持，请将服务配置为 HTTP 或使用 stdio。',
-    request: {
-      transport: 'sse',
-      httpMethod: 'GET',
-      url: server.url,
-      headers: maskHeaders(headers),
-    },
+    ...(finalStatus !== undefined ? { status: finalStatus } : {}),
+    ...(finalResponse?.result !== undefined ? { result: finalResponse.result } : {}),
+    ...(error ? { error } : {}),
+    request,
+    ...(responseHeaderMap ? { responseHeaders: responseHeaderMap } : {}),
+    ...(rawResponse
+      ? {
+          responseBody: truncated.body,
+          ...(truncated.truncated ? { responseTruncated: true } : {}),
+        }
+      : {}),
+    ...(handshake ? { handshake } : {}),
   };
 }
 

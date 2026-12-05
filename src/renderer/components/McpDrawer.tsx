@@ -198,7 +198,7 @@ export function McpDrawer(props: McpDrawerProps) {
               {transport === 'stdio'
                 ? '通过本地命令启动 MCP 进程；当前仅保存配置，不会执行命令。'
                 : transport === 'sse'
-                  ? '通过 SSE 事件流连接远程 MCP 服务，可配置鉴权请求头。'
+                  ? '通过 HTTP+SSE 事件流连接远程 MCP 服务，可配置鉴权请求头。'
                   : '通过 HTTP 请求调用远程 MCP 服务（Streamable HTTP），可配置鉴权请求头。'}
             </p>
 

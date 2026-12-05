@@ -25,7 +25,7 @@
 - 配置导出 / 导入：把 Provider 及其模型保存为本地 JSON 文件，或从文件恢复（去重合并）
 - API Key 只存在服务端，列表接口只返回脱敏后的值；编辑时留空即沿用旧 Key
 - **三栏首页**：左侧 Provider / MCP 标签页；Providers 模式下中间是模型列表、右侧是请求记录，MCP 模式下中间是当前 MCP 的信息与调用测试、右侧是调用记录
-- **MCP 服务配置与调用**：支持 stdio（本地进程）与 HTTP（Streamable HTTP 远程）实际调用，可输入 JSON-RPC 方法与参数进行测试；SSE 目前仅保存配置。每次调用都会记录请求、响应与 initialize 握手
+- **MCP 服务配置与调用**：支持 stdio（本地进程）、SSE（HTTP+SSE 事件流）与 HTTP（Streamable HTTP 远程）实际调用，可输入 JSON-RPC 方法与参数进行测试。每次调用都会记录请求、响应与 initialize 握手
 - **全局设置与主题**：左侧栏底部提供全局设置，可选择亮色、黑金暗色或跟随系统；主题即时生效并持久化，跟随系统时会实时响应系统外观变化
 - 无顶部导航：品牌位于左侧栏顶部，导出 / 导入 / 检测全部 / 新建按钮固定在左侧栏底部
 - **Provider 配置抽屉**：通过左侧 Provider 行内的编辑图标、双击 Provider 或「新建 Provider」打开右侧抽屉，完成创建、编辑、删除与连通性检测；选中 Provider 只更新中间与右侧内容，不遮挡主界面
@@ -240,9 +240,9 @@ MCP 配置按传输方式填写不同字段：
 
 - **stdio**：启动配置中的本地命令，通过 stdin/stdout 按行传输 JSON-RPC，结束后关闭进程
 - **HTTP**：向服务 URL 发送 `POST` JSON-RPC 请求，支持 JSON 或 SSE 流式响应，并复用 `mcp-session-id` / `mcp-protocol-version`
-- **SSE**：配置可保存，但调用测试暂未支持
+- **SSE**：GET 配置的服务 URL 建立事件流，读取 endpoint 事件后向该消息端点 POST JSON-RPC，并从事件流读取响应
 
-每次调用会记录到 `mcpHistory`，包括方法、延迟、HTTP 状态、initialize 协议版本 / 会话、脱敏后的请求头、请求体与原始响应（响应体上限 256KB）。右侧点击记录可查看完整请求 / 响应，HTTP 记录支持复制 cURL。
+每次调用会记录到 `mcpHistory`，包括方法、延迟、HTTP 状态、initialize 协议版本 / 会话、脱敏后的请求头、请求体与原始响应（响应体上限 256KB）。右侧点击记录可查看完整请求 / 响应，HTTP / SSE 记录支持复制 cURL。
 
 > stdio 测试会实际执行配置的本地命令，请确认命令安全；HTTP 测试会把请求发送到配置的服务 URL。MCP 配置（含环境变量与请求头）和调用记录只保存在本机 `data/providers.json`，MCP 配置暂不包含在「导出配置」文件中。
 

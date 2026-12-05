@@ -111,7 +111,6 @@ export function McpPanel(props: McpPanelProps) {
     );
   }
 
-  const sseUnsupported = server.transport === 'sse';
   const commandText =
     server.transport === 'stdio'
       ? [server.command, ...server.args].filter(Boolean).join(' ')
@@ -194,7 +193,7 @@ export function McpPanel(props: McpPanelProps) {
                 ? 'stdio · 按行传输 JSON-RPC'
                 : server.transport === 'http'
                   ? 'Streamable HTTP · POST JSON-RPC'
-                  : 'SSE · 事件流'}
+                  : 'SSE · GET 事件流 + POST messages'}
             </dd>
           </dl>
 
@@ -203,7 +202,7 @@ export function McpPanel(props: McpPanelProps) {
               ? '发送测试会启动上面的本地命令，并在结束后关闭进程。请确认命令安全。'
               : server.transport === 'http'
                 ? '发送测试会先执行 initialize 握手，再通过 HTTP 调用所选方法。'
-                : 'SSE 调用测试暂未支持，可改用 HTTP 传输或只保留配置。'}
+                : '发送测试会先建立 SSE 事件流并执行 initialize，再通过 messages 端点调用所选方法。'}
           </p>
         </section>
 
@@ -211,7 +210,7 @@ export function McpPanel(props: McpPanelProps) {
           className="mcp-test-card"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!props.testing && !sseUnsupported) props.onTest();
+            if (!props.testing) props.onTest();
           }}
         >
           <div className="mcp-section-head">
@@ -289,13 +288,13 @@ export function McpPanel(props: McpPanelProps) {
               id="btn-test-mcp"
               className="btn btn-accent"
               type="submit"
-              disabled={props.testing || sseUnsupported}
+              disabled={props.testing}
             >
               {props.testing ? '调用中…' : '发送测试'}
             </button>
             <span className="detail-note">
-              {sseUnsupported
-                ? 'SSE 测试暂未支持'
+              {server.transport === 'sse'
+                ? '会先建立 SSE 连接并 initialize，再调用上方方法；每次调用都会记录到右侧。'
                 : '会先 initialize，再调用上方方法；每次调用都会记录到右侧。'}
             </span>
           </div>
@@ -310,7 +309,9 @@ export function McpPanel(props: McpPanelProps) {
                 <span>
                   {server.transport === 'stdio'
                     ? '正在启动本地命令并等待响应'
-                    : '正在发送 initialize 与调用请求'}
+                    : server.transport === 'sse'
+                      ? '正在建立 SSE 事件流并等待响应'
+                      : '正在发送 initialize 与调用请求'}
                 </span>
               </div>
             </div>
