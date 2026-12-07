@@ -143,7 +143,6 @@ const zhCN = {
   'theme.darkDesc': '黑金暗色主题',
   'theme.systemDesc': '随系统外观自动切换',
 
-  'sidebar.brandSubtitle': 'Provider 配置 · 大模型连通性检测',
   'sidebar.tabsAria': '侧栏内容',
   'sidebar.providers': 'Providers',
   'sidebar.mcp': 'MCP',
@@ -703,7 +702,6 @@ const en: Record<MessageKey, string> = {
   'theme.darkDesc': 'Black-gold dark theme',
   'theme.systemDesc': 'Follow the system appearance',
 
-  'sidebar.brandSubtitle': 'Provider configuration · LLM connectivity check',
   'sidebar.tabsAria': 'Sidebar content',
   'sidebar.providers': 'Providers',
   'sidebar.mcp': 'MCP',

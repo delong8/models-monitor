@@ -131,7 +131,6 @@ export function Sidebar(props: SidebarProps) {
         </div>
         <div className="brand-text">
           <h1>Models Monitor</h1>
-          <p>{t('sidebar.brandSubtitle')}</p>
         </div>
       </div>
 
