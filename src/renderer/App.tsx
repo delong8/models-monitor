@@ -314,7 +314,7 @@ export function App() {
     void refreshPiAgentConfig(true);
   }, [refreshPiAgentConfig]);
 
-  const savePiAgentConfig = (next: PiAgentConfig) => {
+  const savePiAgentConfig = async (next: PiAgentConfig): Promise<void> => {
     setPiAgentConfig(next);
     // Serialize writes so rapid checkbox toggles cannot land out of order.
     piAgentSaveSeq.current = piAgentSaveSeq.current.then(async () => {
@@ -333,6 +333,7 @@ export function App() {
         await refreshPiAgentConfig(false);
       }
     });
+    await piAgentSaveSeq.current;
   };
 
   const mcpHistorySeq = useRef(0);
@@ -1403,6 +1404,7 @@ export function App() {
           mcpServers={mcpServers}
           onClose={() => setPiAgentOpen(false)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onConfigChange={savePiAgentConfig}
         />
       ) : null}
 

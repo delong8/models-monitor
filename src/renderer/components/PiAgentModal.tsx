@@ -15,6 +15,7 @@ interface PiAgentModalProps {
   mcpServers: McpServerConfig[];
   onClose: () => void;
   onOpenSettings: () => void;
+  onConfigChange: (config: PiAgentConfig) => Promise<void>;
 }
 
 interface ChatTool {
@@ -36,6 +37,29 @@ interface ChatMessage {
   stopped?: boolean;
   streaming?: boolean;
   usage?: { input: number; output: number; total: number };
+}
+
+interface ModelChoice {
+  value: string;
+  providerId: string;
+  model: string;
+  label: string;
+}
+
+const TRANSPORT_LABEL: Record<McpServerConfig['transport'], string> = {
+  stdio: 'stdio',
+  sse: 'SSE',
+  http: 'HTTP',
+};
+
+function mcpServerLocation(server: McpServerConfig): string {
+  return server.transport === 'stdio'
+    ? [server.command, ...server.args].filter(Boolean).join(' ')
+    : server.url;
+}
+
+function modelChoiceValue(providerId: string, model: string): string {
+  return JSON.stringify([providerId, model]);
 }
 
 let messageSeq = 0;
@@ -111,6 +135,7 @@ export function PiAgentModal(props: PiAgentModalProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
+  const [savingModel, setSavingModel] = useState(false);
   const [stage, setStage] = useState<'mcp' | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -122,10 +147,44 @@ export function PiAgentModal(props: PiAgentModalProps) {
   );
   const configured = Boolean(provider && props.config.model);
   const selectedMcp = useMemo(
-    () =>
-      props.mcpServers.filter((server) => props.config.mcpServerIds.includes(server.id)),
+    () => {
+      const byId = new Map(props.mcpServers.map((server) => [server.id, server]));
+      return props.config.mcpServerIds
+        .map((id) => byId.get(id))
+        .filter((server): server is McpServerConfig => Boolean(server));
+    },
     [props.mcpServers, props.config.mcpServerIds],
   );
+  const modelChoices = useMemo(() => {
+    const choices: ModelChoice[] = [];
+    for (const entry of props.providers) {
+      for (const model of entry.models) {
+        choices.push({
+          value: modelChoiceValue(entry.id, model.name),
+          providerId: entry.id,
+          model: model.name,
+          label: t('piAgent.config', { provider: entry.name, model: model.name }),
+        });
+      }
+    }
+    // Keep a configured model selectable when it is no longer in the provider list.
+    if (
+      provider &&
+      props.config.model &&
+      !choices.some(
+        (choice) =>
+          choice.providerId === provider.id && choice.model === props.config.model,
+      )
+    ) {
+      choices.unshift({
+        value: modelChoiceValue(provider.id, props.config.model),
+        providerId: provider.id,
+        model: props.config.model,
+        label: t('piAgent.config', { provider: provider.name, model: props.config.model }),
+      });
+    }
+    return choices;
+  }, [props.providers, props.config.model, provider, t]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -176,7 +235,7 @@ export function PiAgentModal(props: PiAgentModalProps) {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || savingModel) return;
     if (!configured || !provider) return;
 
     const history: PiAgentHistoryMessage[] = [];
@@ -335,15 +394,36 @@ export function PiAgentModal(props: PiAgentModalProps) {
     abortRef.current?.abort();
   };
 
+  const changeModel = async (value: string) => {
+    if (!value || value === modelChoiceValue(props.config.providerId ?? '', props.config.model)) {
+      return;
+    }
+    const choice = modelChoices.find((entry) => entry.value === value);
+    if (!choice) return;
+    setSavingModel(true);
+    try {
+      await props.onConfigChange({
+        providerId: choice.providerId,
+        model: choice.model,
+        mcpServerIds: props.config.mcpServerIds,
+      });
+    } finally {
+      if (mountedRef.current) setSavingModel(false);
+    }
+  };
+
   const clear = () => {
     if (streaming) return;
     setMessages([]);
     setStage(null);
   };
 
-  const summary = provider
-    ? t('piAgent.config', { provider: provider.name, model: props.config.model })
+  const modelLabel = configured
+    ? t('piAgent.config', { provider: provider?.name ?? '', model: props.config.model })
     : t('piAgent.sidebarUnconfigured');
+  const currentModelValue = configured
+    ? modelChoiceValue(props.config.providerId ?? '', props.config.model)
+    : '';
 
   return (
     <div
@@ -363,12 +443,54 @@ export function PiAgentModal(props: PiAgentModalProps) {
               </span>
               {t('piAgent.title')}
             </h2>
-            <p className="modal-sub">{summary}</p>
-            <p className="modal-sub pi-agent-sub">
-              {selectedMcp.length > 0
-                ? t('piAgent.configMcp', { count: selectedMcp.length })
-                : t('piAgent.noMcp')}
-            </p>
+            <p className="modal-sub">{t('piAgent.sub')}</p>
+            <div className="pi-agent-meta">
+              {modelChoices.length > 0 ? (
+                <label
+                  className={
+                    'pi-agent-meta-item pi-agent-meta-model' +
+                    (configured ? '' : ' muted') +
+                    (streaming || savingModel ? ' busy' : '')
+                  }
+                  title={
+                    streaming || savingModel
+                      ? t('piAgent.switchModelBusy')
+                      : t('piAgent.switchModelHint')
+                  }
+                >
+                  <span className="pi-agent-meta-label">{t('piAgent.modelLabel')}</span>
+                  <select
+                    id="pi-agent-quick-model"
+                    className="pi-agent-model-select"
+                    value={currentModelValue}
+                    disabled={streaming || savingModel}
+                    onChange={(event) => {
+                      void changeModel(event.target.value);
+                    }}
+                  >
+                    {configured ? null : (
+                      <option value="">{t('settings.piAgentModelPlaceholder')}</option>
+                    )}
+                    {modelChoices.map((choice) => (
+                      <option key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="pi-agent-model-caret" aria-hidden="true">
+                    ▾
+                  </span>
+                </label>
+              ) : (
+                <span
+                  className={'pi-agent-meta-item' + (configured ? '' : ' muted')}
+                  title={modelLabel}
+                >
+                  <span className="pi-agent-meta-label">{t('piAgent.modelLabel')}</span>
+                  <span className="pi-agent-meta-value">{modelLabel}</span>
+                </span>
+              )}
+            </div>
           </div>
           <div className="pi-agent-head-actions">
             <button
@@ -390,6 +512,51 @@ export function PiAgentModal(props: PiAgentModalProps) {
             </button>
           </div>
         </div>
+
+        <section className="pi-agent-mcp-bar" aria-label={t('piAgent.mcpLabel')}>
+          <div className="pi-agent-mcp-bar-head">
+            <span className="pi-agent-meta-label">{t('piAgent.mcpLabel')}</span>
+            {selectedMcp.length > 0 ? (
+              <span className="pi-agent-mcp-count">
+                {t('piAgent.mcpActive', { count: selectedMcp.length })}
+              </span>
+            ) : null}
+          </div>
+          {selectedMcp.length > 0 ? (
+            <div className="pi-agent-mcp-grid">
+              {selectedMcp.map((server) => {
+                const location = mcpServerLocation(server);
+                const detail = server.description || location;
+                const title = [server.description, location].filter(Boolean).join('\n');
+                return (
+                  <div
+                    className="pi-agent-mcp-card"
+                    key={server.id}
+                    title={title || server.name}
+                  >
+                    <div className="pi-agent-mcp-card-top">
+                      <span className={`mcp-transport ${server.transport}`}>
+                        {TRANSPORT_LABEL[server.transport]}
+                      </span>
+                      <span className="pi-agent-mcp-card-name">{server.name}</span>
+                    </div>
+                    {detail ? (
+                      <span
+                        className={
+                          'pi-agent-mcp-card-sub' + (server.description ? '' : ' code')
+                        }
+                      >
+                        {detail}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="pi-agent-mcp-empty">{t('piAgent.mcpNoneEnabled')}</span>
+          )}
+        </section>
 
         {!configured ? (
           <div className="pi-agent-config-banner">
@@ -534,7 +701,7 @@ export function PiAgentModal(props: PiAgentModalProps) {
                 id="btn-send-pi-agent"
                 className="btn btn-primary"
                 type="button"
-                disabled={!configured || !input.trim()}
+                disabled={!configured || !input.trim() || savingModel}
                 onClick={() => void send()}
               >
                 {t('piAgent.send')}
