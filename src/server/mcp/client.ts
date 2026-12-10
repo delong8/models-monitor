@@ -6,6 +6,7 @@ import type {
   McpServerConfig,
 } from '../types.js';
 import { t } from '../i18n.js';
+import { buildSpawnEnv } from './spawn-env.js';
 
 const MAX_RESPONSE_BODY_CHARS = 256 * 1024;
 const CLIENT_INFO = { name: 'models-monitor', version: '1.0.0' };
@@ -722,6 +723,7 @@ async function testStdio(
   startedAt: number,
 ): Promise<McpCallOutcome> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const env = await buildSpawnEnv(server.env);
 
   return new Promise<McpCallOutcome>((resolve) => {
     let settled = false;
@@ -734,7 +736,7 @@ async function testStdio(
     const pending = new Map<number, PendingRequest>();
 
     const child = spawn(server.command, server.args, {
-      env: { ...process.env, ...server.env },
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
     });
