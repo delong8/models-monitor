@@ -189,6 +189,10 @@ export class ProviderStore {
       : this.history.length;
   }
 
+  historyRecord(id: string): TestRecord | undefined {
+    return this.history.find((record) => record.id === id);
+  }
+
   /** Removes request history for one provider (or all providers when omitted). */
   async clearHistory(providerId?: string): Promise<number> {
     const before = this.history.length;

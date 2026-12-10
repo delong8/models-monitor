@@ -51,6 +51,11 @@ const messages = {
     en: '{field} is too long (limit: {max} characters)',
   },
   'error.providerNotFound': { zh: 'Provider 不存在', en: 'Provider not found' },
+  'error.historyNotFound': { zh: '请求记录不存在', en: 'Request record not found' },
+  'error.requestInfoNotFound': {
+    zh: '该记录没有保存请求信息',
+    en: 'This record has no saved request information',
+  },
   'error.modelNotFound': { zh: '模型记录不存在', en: 'Model record not found' },
   'error.mcpNotFound': { zh: 'MCP 服务不存在', en: 'MCP server not found' },
   'error.mcpDeleted': { zh: 'MCP 服务已删除', en: 'MCP server was deleted' },

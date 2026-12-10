@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { buildCurlCommand } from '../curl.js';
 import { HttpError } from '../errors.js';
 import {
   listModels,
@@ -1175,6 +1176,15 @@ app.post<{ Body: ModelListBody }>(
       };
     },
   );
+
+  app.get<{ Params: { id: string } }>('/api/history/:id/curl', async (request) => {
+    const record = store.historyRecord(request.params.id);
+    if (!record) throw new HttpError(404, t('error.historyNotFound'));
+    if (!record.request) throw new HttpError(404, t('error.requestInfoNotFound'));
+
+    const provider = record.providerId ? store.get(record.providerId) : undefined;
+    return buildCurlCommand(record.request, provider?.apiKey ?? '');
+  });
 
   app.delete<{ Querystring: { providerId?: string } }>(
     '/api/history',

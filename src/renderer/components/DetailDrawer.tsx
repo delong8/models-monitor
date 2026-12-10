@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { TestRecord } from '../types';
-import { buildCurl, copyText, formatTime, prettyJson, providerKindLabel } from '../utils';
+import { api, errorMessage } from '../api';
+import { copyText, formatTime, prettyJson, providerKindLabel } from '../utils';
 import { useI18n } from '../i18n';
 
 interface DetailDrawerProps {
@@ -44,13 +45,26 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const raw = props.mode === 'raw';
 
   const copyCurl = async () => {
-    const command = buildCurl(record);
-    if (!command) {
+    const request = record.request;
+    if (!request) {
       props.notify(t('detail.noRequestInfo'), 'warn');
       return;
     }
 
-    const masked = Object.values(record.request?.headers ?? {}).some((value) =>
+    let command: string;
+    let includesSecret: boolean;
+    try {
+      const data = await api<{ command: string; includesSecret: boolean }>(
+        `/api/history/${encodeURIComponent(record.id)}/curl`,
+      );
+      command = data.command;
+      includesSecret = data.includesSecret;
+    } catch (error) {
+      props.notify(errorMessage(error), 'error');
+      return;
+    }
+
+    const masked = Object.values(request.headers ?? {}).some((value) =>
       String(value).includes('••••'),
     );
     const ok = await copyText(command);
@@ -62,7 +76,11 @@ export function DetailDrawer(props: DetailDrawerProps) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
     props.notify(
-      masked ? t('detail.copiedMasked') : t('detail.copiedCurl'),
+      includesSecret
+        ? t('detail.copiedSecret')
+        : masked
+          ? t('detail.copiedMasked')
+          : t('detail.copiedCurl'),
       'ok',
     );
   };

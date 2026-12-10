@@ -77,26 +77,6 @@ export function prettyJson(text: string): string {
   }
 }
 
-function shellQuote(value: string): string {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
-}
-
-export function buildCurl(record: TestRecord): string | null {
-  const request = record.request;
-  if (!request) return null;
-
-  const lines = [`curl -X ${request.method} ${shellQuote(request.url)}`];
-  for (const [name, value] of Object.entries(request.headers ?? {})) {
-    lines.push(`  -H ${shellQuote(`${name}: ${value}`)}`);
-  }
-
-  const body =
-    request.rawBody ?? (request.body !== undefined ? JSON.stringify(request.body) : undefined);
-  if (body !== undefined) lines.push(`  --data-raw ${shellQuote(body)}`);
-
-  return lines.join(' \\\n');
-}
-
 export function requestTypeLabel(record: TestRecord): string {
   switch (record.type) {
     case 'model-list':
