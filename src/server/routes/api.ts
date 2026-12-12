@@ -26,6 +26,7 @@ import {
   type DeepProbeResult,
 } from '../models/probes.js';
 import { runPiAgent, type PiAgentHistoryMessage } from '../pi-agent.js';
+import { PiAgentHttpHistory, type PiAgentHttpEvent } from '../pi-agent-http.js';
 import type { ProviderStore } from '../store.js';
 import type {
   HistoryResult,
@@ -520,6 +521,8 @@ export async function registerApiRoutes(
   deps: { store: ProviderStore },
 ): Promise<void> {
   const { store } = deps;
+  // Raw provider traffic is intentionally session-only; it can contain prompts.
+  const piAgentHttp = new PiAgentHttpHistory();
 
   const toPublic = (provider: Provider): PublicProvider => {
     const { apiKey, ...rest } = provider;
@@ -610,6 +613,7 @@ export async function registerApiRoutes(
           mcpServers,
           signal: controller.signal,
           onEvent: send,
+          httpHistory: piAgentHttp,
           onMcpCall: async (server, outcome) => {
             if (store.getMcpServer(server.id)) {
               await store.recordMcpCall(server.id, server.name, outcome);
@@ -632,6 +636,70 @@ export async function registerApiRoutes(
       return reply;
     },
   );
+
+
+  app.get('/api/pi-agent/http-history', async () => ({
+    records: piAgentHttp.list(),
+  }));
+
+  app.get<{ Params: { id: string } }>(
+    '/api/pi-agent/http-history/:id',
+    async (request) => {
+      const record = piAgentHttp.get(request.params.id);
+      if (!record) throw new HttpError(404, t('error.notFound'));
+      return { record };
+    },
+  );
+
+  app.delete('/api/pi-agent/http-history', async () => ({
+    removed: piAgentHttp.clear(),
+  }));
+
+  // Live stream of request summaries plus incremental response chunks so the
+  // detail dialog can keep appending while the provider is still responding.
+  app.get('/api/pi-agent/http-history/events', async (_request, reply) => {
+    const raw = reply.raw;
+    reply.hijack();
+    raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    raw.write(': connected\n\n');
+
+    let closed = false;
+    let cleaned = false;
+    const send = (event: PiAgentHttpEvent) => {
+      if (closed) return;
+      try {
+        raw.write('data: ' + JSON.stringify(event) + '\n\n');
+      } catch {
+        closed = true;
+      }
+    };
+    const keepAlive = setInterval(() => {
+      if (closed) return;
+      try {
+        raw.write(': ping\n\n');
+      } catch {
+        closed = true;
+      }
+    }, 15_000);
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      closed = true;
+      clearInterval(keepAlive);
+      unsubscribe();
+      raw.off('close', cleanup);
+    };
+    const unsubscribe = piAgentHttp.subscribe(send);
+    raw.on('close', cleanup);
+
+    send({ type: 'snapshot', records: piAgentHttp.list() });
+    return reply;
+  });
 
   // Built-in capability catalog: no query returns every entry, `q` resolves a
   // provider model ID to its canonical catalog entry (same lookup used by

@@ -16,6 +16,7 @@ import { streamSimple as responsesStreamSimple } from '@earendil-works/pi-ai/api
 import type { McpCallOutcome, McpServerConfig, Provider } from './types.js';
 import { testMcpServer } from './mcp/client.js';
 import { t } from './i18n.js';
+import { createRecordingFetch, type PiAgentHttpHistory } from './pi-agent-http.js';
 
 const MAX_TOOL_TURNS = 12;
 const MAX_HISTORY_MESSAGES = 60;
@@ -74,6 +75,8 @@ export interface RunPiAgentOptions {
   mcpServers: McpServerConfig[];
   signal: AbortSignal;
   onEvent: (event: PiAgentStreamEvent) => void | Promise<void>;
+  /** In-memory log of the raw provider HTTP traffic for this run. */
+  httpHistory: PiAgentHttpHistory;
   /** Lets the route keep MCP tool executions in the existing MCP history. */
   onMcpCall?: (server: McpServerConfig, outcome: McpCallOutcome) => Promise<void> | void;
 }
@@ -117,7 +120,7 @@ function createModel(provider: Provider, modelName: string): Model<Api> {
   };
 }
 
-function createStreamFn(provider: Provider) {
+function createStreamFn(provider: Provider, httpHistory: PiAgentHttpHistory) {
   return (
     model: Model<Api>,
     context: TranscriptContext,
@@ -128,6 +131,8 @@ function createStreamFn(provider: Provider) {
       // Local gateways often accept keyless requests; the SDK still needs a value.
       apiKey: provider.apiKey || 'local',
       timeoutMs: 180_000,
+      // Capture the provider's raw HTTP request and streamed response.
+      fetch: createRecordingFetch(httpHistory),
     };
     if (provider.kind === 'anthropic') {
       return anthropicStreamSimple(
@@ -438,7 +443,7 @@ export async function runPiAgent(options: RunPiAgentOptions): Promise<void> {
       messages: toHistoryMessages(history, model),
       thinkingLevel: 'off',
     },
-    streamFn: createStreamFn(provider),
+    streamFn: createStreamFn(provider, options.httpHistory),
     convertToLlm: (messages) => messages as Message[],
     finishTurn: (turn) => {
       turns += 1;
