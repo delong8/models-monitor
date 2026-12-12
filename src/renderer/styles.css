@@ -2646,7 +2646,7 @@ body.modal-open {
 }
 
 .pi-agent-card {
-  width: min(860px, 100%);
+  width: min(1160px, 100%);
   height: min(780px, 88vh);
 }
 
@@ -3255,9 +3255,230 @@ body.modal-open {
   white-space: nowrap;
 }
 
+
+.pi-agent-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.pi-agent-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pi-agent-http {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 300px;
+  min-width: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.pi-agent-http-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pi-agent-http-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pi-agent-http-title h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.pi-agent-http-count {
+  color: var(--faint);
+  font: 10px var(--mono);
+  white-space: nowrap;
+}
+
+.pi-agent-http-head .btn {
+  flex: none;
+}
+
+.pi-agent-http-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.pi-agent-http-empty {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.pi-agent-http-item {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-0);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.pi-agent-http-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.pi-agent-http-item:focus-visible {
+  outline: none;
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.pi-agent-http-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pi-agent-http-method {
+  flex: none;
+  color: var(--accent-text);
+  font: 600 10px/1.4 var(--mono);
+  letter-spacing: 0.4px;
+}
+
+.pi-agent-http-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font: 11px/1.4 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pi-agent-http-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.pi-agent-http-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pi-agent-http-state::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pi-agent-http-state.streaming {
+  color: var(--accent-text);
+}
+
+.pi-agent-http-state.streaming::before {
+  animation: pulse 1.2s infinite;
+}
+
+.pi-agent-http-state.done {
+  color: var(--ok-text);
+}
+
+.pi-agent-http-state.error {
+  color: var(--fail-text);
+}
+
+.pi-agent-http-error {
+  flex: none;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--fail-border);
+  background: var(--fail-soft);
+  color: var(--fail-text);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.pi-agent-http-detail .drawer-panel {
+  width: min(720px, 100vw);
+}
+
+.pi-agent-http-detail-heading {
+  min-width: 0;
+}
+
+.pi-agent-http-detail-heading .drawer-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.pi-agent-http-response {
+  max-height: 320px;
+}
+
+.pi-agent-http-stream-note {
+  margin: 6px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
 @media (max-width: 640px) {
   .pi-agent-card {
     height: 92vh;
+  }
+
+  .pi-agent-body {
+    flex-direction: column;
+  }
+
+  .pi-agent-http {
+    width: auto;
+    max-height: 190px;
+    border-top: 1px solid var(--border);
+    border-left: none;
   }
 
   .pi-agent-settings-grid,

@@ -349,3 +349,42 @@ export interface DeepProbeRun {
   testedAt: string;
   probes: DeepProbeResult[];
 }
+export type PiAgentHttpState = 'streaming' | 'done' | 'error';
+
+export interface PiAgentHttpSummary {
+  id: string;
+  startedAt: string;
+  method: string;
+  url: string;
+  status?: number;
+  statusText?: string;
+  state: PiAgentHttpState;
+  requestChars: number;
+  responseChars: number;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface PiAgentHttpRecord extends PiAgentHttpSummary {
+  requestHeaders: Record<string, string>;
+  requestBody: string;
+  requestBodyTruncated: boolean;
+  responseHeaders?: Record<string, string>;
+  responseBody: string;
+  responseBodyTruncated: boolean;
+  endedAt?: string;
+}
+
+export type PiAgentHttpEvent =
+  | { type: 'snapshot'; records: PiAgentHttpSummary[] }
+  | { type: 'record_start'; record: PiAgentHttpSummary }
+  | { type: 'record_status'; record: PiAgentHttpSummary }
+  | {
+      type: 'record_delta';
+      id: string;
+      offset: number;
+      delta: string;
+      responseChars: number;
+    }
+  | { type: 'record_end'; record: PiAgentHttpSummary }
+  | { type: 'cleared' };
