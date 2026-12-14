@@ -148,7 +148,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
         </div>
         <div id="drawer-body" className="drawer-body">
           {raw ? (
-            <RawView record={record} />
+            <RawView record={record} notify={props.notify} />
           ) : (
             <StructuredView record={record} />
           )}
@@ -310,15 +310,45 @@ function StructuredView({ record }: { record: TestRecord }) {
   );
 }
 
-function RawView({ record }: { record: TestRecord }) {
+type Notify = DetailDrawerProps['notify'];
+
+function RawView({ record, notify }: { record: TestRecord; notify: Notify }) {
   const { t } = useI18n();
+  const [copiedPart, setCopiedPart] = useState<'request' | 'response' | null>(null);
   const rawRequest = buildRawRequest(record);
   const rawResponse = buildRawResponse(record);
+
+  const copyRaw = async (part: 'request' | 'response', text: string | null) => {
+    if (!text) return;
+    if (!(await copyText(text))) {
+      notify(t('detail.copyFailed'), 'error');
+      return;
+    }
+    setCopiedPart(part);
+    setTimeout(() => setCopiedPart((current) => (current === part ? null : current)), 1400);
+    notify(
+      part === 'request' ? t('detail.copiedRawRequest') : t('detail.copiedRawResponse'),
+      'ok',
+    );
+  };
 
   return (
     <>
       <section className="detail-section">
-        <h3>{t('detail.rawRequest')}</h3>
+        <div className="detail-section-head">
+          <h3>{t('detail.rawRequest')}</h3>
+          {rawRequest ? (
+            <button
+              id="btn-copy-raw-request"
+              className="btn btn-sm"
+              type="button"
+              title={t('detail.copyRawRequestTitle')}
+              onClick={() => copyRaw('request', rawRequest)}
+            >
+              {copiedPart === 'request' ? t('detail.copied') : t('detail.copyRaw')}
+            </button>
+          ) : null}
+        </div>
         {rawRequest ? (
           <pre className="detail-block raw">{rawRequest}</pre>
         ) : (
@@ -328,7 +358,20 @@ function RawView({ record }: { record: TestRecord }) {
       </section>
 
       <section className="detail-section">
-        <h3>{t('detail.rawResponse')}</h3>
+        <div className="detail-section-head">
+          <h3>{t('detail.rawResponse')}</h3>
+          {rawResponse ? (
+            <button
+              id="btn-copy-raw-response"
+              className="btn btn-sm"
+              type="button"
+              title={t('detail.copyRawResponseTitle')}
+              onClick={() => copyRaw('response', rawResponse)}
+            >
+              {copiedPart === 'response' ? t('detail.copied') : t('detail.copyRaw')}
+            </button>
+          ) : null}
+        </div>
         {rawResponse ? (
           <pre className="detail-block raw">{rawResponse}</pre>
         ) : (

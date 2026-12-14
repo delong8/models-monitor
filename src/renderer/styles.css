@@ -2047,6 +2047,18 @@ body.modal-open {
   color: var(--muted);
 }
 
+.detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.detail-section-head h3 {
+  margin: 0;
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
