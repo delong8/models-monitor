@@ -3,6 +3,9 @@
 ## Project
 Electron desktop app for configuring LLM providers over OpenAI Chat Completions (`/chat/completions`), OpenAI Responses (`/responses`) or Anthropic Messages (`/messages`), testing models, and configuring / calling MCP servers. The Electron main process embeds a Fastify 5 API; the UI is React 19 + Vite. TypeScript throughout, packaged with electron-builder. `README.md` is the user-facing source of truth for features, protocols, API, and data layout.
 
+## Agent output
+- Use English for both `thinking` and `response` in every session on this repository; do not switch languages mid-session.
+
 ## Commands
 - `pnpm install`
 - `pnpm dev` — starts Fastify (`8787`), Vite (`5173`), then opens Electron against the Vite dev URL; `concurrently -k` means quitting Electron also stops the API/Vite processes
