@@ -10,6 +10,7 @@ import type {
   McpServerInput,
   ModelConfig,
   PiAgentConfig,
+  PiAgentMacroPrompt,
   Provider,
   ProviderCheck,
   ProviderInput,
@@ -19,6 +20,30 @@ import type {
 } from './types.js';
 
 const HISTORY_LIMIT = 500;
+const MAX_MACRO_PROMPTS = 30;
+
+function normalizeMacroPrompts(value: unknown): PiAgentMacroPrompt[] {
+  if (!Array.isArray(value)) return [];
+  const macros: PiAgentMacroPrompt[] = [];
+  const usedIds = new Set<string>();
+  for (const entry of value.slice(0, MAX_MACRO_PROMPTS)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const title = typeof record.title === 'string' ? record.title.trim() : '';
+    const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+    if (!title || !prompt) continue;
+    let id =
+      typeof record.id === 'string' && record.id.trim() ? record.id.trim() : randomUUID();
+    if (usedIds.has(id)) id = randomUUID();
+    usedIds.add(id);
+    macros.push({
+      id,
+      title,
+      prompt,
+    });
+  }
+  return macros;
+}
 
 interface StoreFile {
   version: number;
@@ -64,7 +89,13 @@ export class ProviderStore {
     let history: TestRecord[] = [];
     let mcpServers: McpServerConfig[] = [];
     let mcpHistory: McpCallRecord[] = [];
-    let piAgent: PiAgentConfig = { providerId: null, model: '', mcpServerIds: [] };
+    let piAgent: PiAgentConfig = {
+      providerId: null,
+      model: '',
+      mcpServerIds: [],
+      systemPrompt: '',
+      macroPrompts: [],
+    };
     let migrated = false;
 
     try {
@@ -73,7 +104,7 @@ export class ProviderStore {
       if (Array.isArray(parsed.history)) history = parsed.history;
       if (Array.isArray(parsed.mcpServers)) mcpServers = parsed.mcpServers;
       if (Array.isArray(parsed.mcpHistory)) mcpHistory = parsed.mcpHistory;
-      if (parsed.version !== 5) migrated = true;
+      if (parsed.version !== 6) migrated = true;
 
       const rawPiAgent = (parsed as Partial<StoreFile>).piAgent;
       if (rawPiAgent && typeof rawPiAgent === 'object') {
@@ -86,6 +117,9 @@ export class ProviderStore {
           mcpServerIds: Array.isArray(rawPiAgent.mcpServerIds)
             ? [...new Set(rawPiAgent.mcpServerIds.filter((id): id is string => typeof id === 'string'))]
             : [],
+          systemPrompt:
+            typeof rawPiAgent.systemPrompt === 'string' ? rawPiAgent.systemPrompt : '',
+          macroPrompts: normalizeMacroPrompts(rawPiAgent.macroPrompts),
         };
       }
 
@@ -453,6 +487,8 @@ export class ProviderStore {
       providerId: this.piAgent.providerId,
       model: this.piAgent.model,
       mcpServerIds: [...this.piAgent.mcpServerIds],
+      systemPrompt: this.piAgent.systemPrompt,
+      macroPrompts: this.piAgent.macroPrompts.map((macro) => ({ ...macro })),
     };
   }
 
@@ -461,6 +497,8 @@ export class ProviderStore {
       providerId: config.providerId,
       model: config.model,
       mcpServerIds: [...new Set(config.mcpServerIds)],
+      systemPrompt: config.systemPrompt,
+      macroPrompts: config.macroPrompts.map((macro) => ({ ...macro })),
     };
     await this.persist();
     return this.getPiAgentConfig();
@@ -569,7 +607,7 @@ export class ProviderStore {
       .catch(() => undefined)
       .then(async () => {
         const payload: StoreFile = {
-          version: 5,
+          version: 6,
           providers: this.providers,
           models: this.models,
           history: this.history,

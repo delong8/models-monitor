@@ -1,8 +1,14 @@
+import { useState } from 'react';
 import type { ResolvedTheme, ThemePreference } from '../theme';
 import { THEME_OPTIONS } from '../theme';
 import { LANGUAGE_OPTIONS, useI18n } from '../i18n';
 import { languageLabel } from '../messages';
-import type { McpServerConfig, PiAgentConfig, PublicProvider } from '../types';
+import type {
+  McpServerConfig,
+  PiAgentConfig,
+  PiAgentMacroPrompt,
+  PublicProvider,
+} from '../types';
 import { providerKindLabel } from '../utils';
 
 interface GlobalSettingsModalProps {
@@ -13,7 +19,19 @@ interface GlobalSettingsModalProps {
   providers: PublicProvider[];
   mcpServers: McpServerConfig[];
   piAgent: PiAgentConfig;
-  onPiAgentChange: (config: PiAgentConfig) => void;
+  onPiAgentChange: (config: PiAgentConfig) => void | Promise<void>;
+}
+
+const MAX_SYSTEM_PROMPT_CHARS = 20_000;
+const MAX_MACRO_PROMPTS = 30;
+const MAX_MACRO_TITLE_CHARS = 60;
+const MAX_MACRO_PROMPT_CHARS = 10_000;
+
+function newMacroId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'macro-' + Date.now() + '-' + Math.random().toString(16).slice(2);
 }
 
 export function GlobalSettingsModal(props: GlobalSettingsModalProps) {
@@ -21,13 +39,16 @@ export function GlobalSettingsModal(props: GlobalSettingsModalProps) {
   const selectedProvider =
     props.providers.find((provider) => provider.id === props.piAgent.providerId) ?? null;
   const providerModels = selectedProvider?.models ?? [];
+  const [systemPrompt, setSystemPrompt] = useState(props.piAgent.systemPrompt);
+  const [macros, setMacros] = useState<PiAgentMacroPrompt[]>(props.piAgent.macroPrompts);
+  const [savingPrompts, setSavingPrompts] = useState(false);
 
   const changeProvider = (value: string) => {
     const nextProvider = props.providers.find((provider) => provider.id === value) ?? null;
     props.onPiAgentChange({
+      ...props.piAgent,
       providerId: nextProvider?.id ?? null,
       model: nextProvider?.models[0]?.name ?? '',
-      mcpServerIds: props.piAgent.mcpServerIds,
     });
   };
 
@@ -39,6 +60,57 @@ export function GlobalSettingsModal(props: GlobalSettingsModalProps) {
         ? props.piAgent.mcpServerIds.filter((entry) => entry !== id)
         : [...props.piAgent.mcpServerIds, id],
     });
+  };
+
+  const macrosValid = macros.every((macro) => macro.title.trim() && macro.prompt.trim());
+  const promptsDirty =
+    systemPrompt !== props.piAgent.systemPrompt ||
+    macros.length !== props.piAgent.macroPrompts.length ||
+    macros.some((macro, index) => {
+      const saved = props.piAgent.macroPrompts[index];
+      return (
+        !saved ||
+        saved.id !== macro.id ||
+        saved.title !== macro.title ||
+        saved.prompt !== macro.prompt
+      );
+    });
+
+  const addMacro = () => {
+    if (macros.length >= MAX_MACRO_PROMPTS) return;
+    setMacros((prev) => [...prev, { id: newMacroId(), title: '', prompt: '' }]);
+  };
+
+  const updateMacro = (id: string, patch: Partial<PiAgentMacroPrompt>) => {
+    setMacros((prev) =>
+      prev.map((macro) => (macro.id === id ? { ...macro, ...patch } : macro)),
+    );
+  };
+
+  const removeMacro = (id: string) => {
+    setMacros((prev) => prev.filter((macro) => macro.id !== id));
+  };
+
+  const savePrompts = async () => {
+    if (savingPrompts || !macrosValid) return;
+    const nextSystemPrompt = systemPrompt.trim();
+    const nextMacros = macros.map((macro) => ({
+      ...macro,
+      title: macro.title.trim(),
+      prompt: macro.prompt.trim(),
+    }));
+    setSavingPrompts(true);
+    try {
+      await props.onPiAgentChange({
+        ...props.piAgent,
+        systemPrompt: nextSystemPrompt,
+        macroPrompts: nextMacros,
+      });
+      setSystemPrompt(nextSystemPrompt);
+      setMacros(nextMacros);
+    } finally {
+      setSavingPrompts(false);
+    }
   };
 
   return (
@@ -171,6 +243,101 @@ export function GlobalSettingsModal(props: GlobalSettingsModalProps) {
             <p className="detail-note settings-note pi-agent-settings-note">
               {t('settings.piAgentNote')}
             </p>
+
+            <div className="pi-agent-prompt-head">
+              <span className="label">{t('settings.piAgentSystemTitle')}</span>
+            </div>
+            <textarea
+              id="pi-agent-system-prompt"
+              rows={4}
+              maxLength={MAX_SYSTEM_PROMPT_CHARS}
+              value={systemPrompt}
+              placeholder={t('settings.piAgentSystemPlaceholder')}
+              onChange={(event) => setSystemPrompt(event.target.value)}
+            />
+            <p className="detail-note settings-note">
+              {t('settings.piAgentSystemNote')}
+            </p>
+
+            <div className="pi-agent-mcp-head">
+              <span className="label">{t('settings.piAgentMacroTitle')}</span>
+              <span className="pi-agent-selected-count">
+                {t('settings.piAgentMacroCount', { count: macros.length })}
+              </span>
+            </div>
+            <p className="detail-note settings-note">{t('settings.piAgentMacroNote')}</p>
+
+            {macros.length === 0 ? (
+              <p className="detail-note settings-note">{t('settings.piAgentMacroEmpty')}</p>
+            ) : (
+              <div className="pi-agent-macro-editor">
+                {macros.map((macro, index) => (
+                  <div className="pi-agent-macro-row" key={macro.id}>
+                    <div className="pi-agent-macro-row-head">
+                      <input
+                        className="pi-agent-macro-title"
+                        value={macro.title}
+                        maxLength={MAX_MACRO_TITLE_CHARS}
+                        placeholder={t('settings.piAgentMacroNamePlaceholder')}
+                        aria-label={t('settings.piAgentMacroName') + ' ' + (index + 1)}
+                        onChange={(event) =>
+                          updateMacro(macro.id, { title: event.target.value })
+                        }
+                      />
+                      <button
+                        className="btn btn-sm btn-danger"
+                        type="button"
+                        onClick={() => removeMacro(macro.id)}
+                      >
+                        {t('common.delete')}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={macro.prompt}
+                      maxLength={MAX_MACRO_PROMPT_CHARS}
+                      placeholder={t('settings.piAgentMacroPromptPlaceholder')}
+                      aria-label={t('settings.piAgentMacroPrompt') + ' ' + (index + 1)}
+                      onChange={(event) =>
+                        updateMacro(macro.id, { prompt: event.target.value })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pi-agent-macro-actions">
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={macros.length >= MAX_MACRO_PROMPTS}
+                title={t('settings.piAgentMacroLimit')}
+                onClick={addMacro}
+              >
+                {t('settings.piAgentMacroAdd')}
+              </button>
+            </div>
+            {!macrosValid ? (
+              <p className="detail-note settings-note pi-agent-prompts-invalid">
+                {t('settings.piAgentPromptsInvalid')}
+              </p>
+            ) : null}
+            <div className="pi-agent-prompts-foot">
+              <span className="pi-agent-prompts-status">
+                {promptsDirty
+                  ? t('settings.piAgentPromptsUnsaved')
+                  : t('settings.piAgentPromptsClean')}
+              </span>
+              <button
+                className="btn btn-sm btn-primary"
+                type="button"
+                disabled={!promptsDirty || !macrosValid || savingPrompts}
+                onClick={() => void savePrompts()}
+              >
+                {savingPrompts ? t('common.saving') : t('settings.piAgentPromptsSave')}
+              </button>
+            </div>
           </section>
 
           <section>

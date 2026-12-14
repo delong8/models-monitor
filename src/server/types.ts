@@ -84,11 +84,21 @@ export interface McpServerConfig {
 
 export type McpServerInput = Omit<McpServerConfig, 'id' | 'createdAt' | 'updatedAt'>;
 
+/** A reusable prompt shown as a quick-send button above the pi agent input. */
+export interface PiAgentMacroPrompt {
+  id: string;
+  title: string;
+  prompt: string;
+}
+
 /** pi agent configuration: one LLM provider/model plus the MCP servers it may call. */
 export interface PiAgentConfig {
   providerId: string | null;
   model: string;
   mcpServerIds: string[];
+  /** Extra instructions appended to pi agent's built-in system prompt. */
+  systemPrompt: string;
+  macroPrompts: PiAgentMacroPrompt[];
 }
 
 export interface McpHandshake {

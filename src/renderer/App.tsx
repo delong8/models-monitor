@@ -58,6 +58,8 @@ export function App() {
     providerId: null,
     model: '',
     mcpServerIds: [],
+    systemPrompt: '',
+    macroPrompts: [],
   });
   const { preference: themePreference, resolved: resolvedTheme, setPreference } = useTheme();
 

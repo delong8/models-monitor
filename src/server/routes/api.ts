@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildCurlCommand } from '../curl.js';
 import { HttpError } from '../errors.js';
@@ -35,6 +36,7 @@ import type {
   McpTransport,
   ModelListResult,
   PiAgentConfig,
+  PiAgentMacroPrompt,
   Provider,
   ProviderCheck,
   ProviderInput,
@@ -105,6 +107,14 @@ interface PiAgentSettingsBody {
   providerId?: unknown;
   model?: unknown;
   mcpServerIds?: unknown;
+  systemPrompt?: unknown;
+  macroPrompts?: unknown;
+}
+
+interface PiAgentMacroBody {
+  id?: unknown;
+  title?: unknown;
+  prompt?: unknown;
 }
 
 interface PiAgentChatBody {
@@ -217,6 +227,20 @@ const piAgentSettingsSchema = {
       type: 'array',
       maxItems: 100,
       items: { type: 'string', minLength: 1, maxLength: 100 },
+    },
+    systemPrompt: { type: 'string', maxLength: 20_000 },
+    macroPrompts: {
+      type: 'array',
+      maxItems: 30,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', maxLength: 100 },
+          title: { type: 'string', maxLength: 60 },
+          prompt: { type: 'string', maxLength: 10_000 },
+        },
+      },
     },
   },
 } as const;
@@ -500,7 +524,60 @@ function parsePiAgentConfig(body: PiAgentSettingsBody, store: ProviderStore): Pi
     if (!mcpServerIds.includes(id)) mcpServerIds.push(id);
   }
 
-  return { providerId, model, mcpServerIds };
+  let systemPrompt = '';
+  if (body.systemPrompt !== undefined) {
+    if (typeof body.systemPrompt !== 'string') {
+      throw new HttpError(
+        400,
+        t('error.fieldType', { field: 'systemPrompt', type: 'string' }),
+      );
+    }
+    systemPrompt = body.systemPrompt.trim();
+    if (systemPrompt.length > 20_000) {
+      throw new HttpError(400, t('error.tooLong', { field: 'systemPrompt', max: 20_000 }));
+    }
+  }
+
+  const macroPrompts: PiAgentMacroPrompt[] = [];
+  if (body.macroPrompts !== undefined) {
+    if (!Array.isArray(body.macroPrompts)) {
+      throw new HttpError(
+        400,
+        t('error.fieldType', { field: 'macroPrompts', type: 'array' }),
+      );
+    }
+    if (body.macroPrompts.length > 30) {
+      throw new HttpError(400, t('error.piAgentMacroLimit', { max: 30 }));
+    }
+    const usedIds = new Set<string>();
+    for (const [index, entry] of body.macroPrompts.entries()) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new HttpError(
+          400,
+          t('error.fieldType', {
+            field: 'macroPrompts[' + index + ']',
+            type: 'object',
+          }),
+        );
+      }
+      const record = entry as PiAgentMacroBody;
+      const title = requireText(record.title, 'macroPrompts[' + index + '].title', 60);
+      const prompt = requireText(
+        record.prompt,
+        'macroPrompts[' + index + '].prompt',
+        10_000,
+      );
+      let id =
+        typeof record.id === 'string' && record.id.trim()
+          ? record.id.trim().slice(0, 100)
+          : randomUUID();
+      if (usedIds.has(id)) id = randomUUID();
+      usedIds.add(id);
+      macroPrompts.push({ id, title, prompt });
+    }
+  }
+
+  return { providerId, model, mcpServerIds, systemPrompt, macroPrompts };
 }
 
 function parsePiAgentHistory(value: unknown): PiAgentHistoryMessage[] {
@@ -610,6 +687,7 @@ export async function registerApiRoutes(
           modelName: config.model,
           history: parsePiAgentHistory(request.body.history),
           prompt,
+          systemPrompt: config.systemPrompt,
           mcpServers,
           signal: controller.signal,
           onEvent: send,

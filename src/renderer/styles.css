@@ -3267,6 +3267,103 @@ body.modal-open {
   white-space: nowrap;
 }
 
+.pi-agent-macros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pi-agent-macro {
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-0);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.pi-agent-macro:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.pi-agent-macro:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pi-agent-prompt-head {
+  margin-top: 2px;
+}
+
+.pi-agent-macro-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pi-agent-macro-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-0);
+}
+
+.pi-agent-macro-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pi-agent-macro-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.pi-agent-macro-row .btn {
+  flex: none;
+}
+
+.pi-agent-macro-row textarea {
+  min-height: 52px;
+  resize: vertical;
+}
+
+.pi-agent-macro-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.pi-agent-prompts-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.pi-agent-prompts-status {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.pi-agent-prompts-invalid {
+  margin: 0;
+  color: var(--fail-text);
+}
+
 
 .pi-agent-body {
   display: flex;

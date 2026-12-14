@@ -372,8 +372,8 @@ export function PiAgentModal(props: PiAgentModalProps) {
     );
   };
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (textOverride?: string) => {
+    const text = (textOverride ?? input).trim();
     if (!text || streaming || savingModel) return;
     if (!configured || !provider) return;
 
@@ -411,7 +411,8 @@ export function PiAgentModal(props: PiAgentModalProps) {
         streaming: true,
       },
     ]);
-    setInput('');
+    // A macro click sends its own text; keep any draft the user was typing.
+    if (textOverride === undefined) setInput('');
     setStreaming(true);
     setStage('mcp');
 
@@ -542,9 +543,9 @@ export function PiAgentModal(props: PiAgentModalProps) {
     setSavingModel(true);
     try {
       await props.onConfigChange({
+        ...props.config,
         providerId: choice.providerId,
         model: choice.model,
-        mcpServerIds: props.config.mcpServerIds,
       });
     } finally {
       if (mountedRef.current) setSavingModel(false);
@@ -811,6 +812,26 @@ export function PiAgentModal(props: PiAgentModalProps) {
             </div>
 
             <div className="pi-agent-compose">
+              {props.config.macroPrompts.length > 0 ? (
+                <div
+                  className="pi-agent-macros"
+                  role="group"
+                  aria-label={t('piAgent.macroLabel')}
+                >
+                  {props.config.macroPrompts.map((macro) => (
+                    <button
+                      key={macro.id}
+                      className="pi-agent-macro"
+                      type="button"
+                      title={macro.prompt}
+                      disabled={!configured || streaming || savingModel}
+                      onClick={() => void send(macro.prompt)}
+                    >
+                      {macro.title}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <textarea
                 id="pi-agent-input"
                 value={input}

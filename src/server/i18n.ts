@@ -71,6 +71,10 @@ const messages = {
     zh: 'pi agent 配置包含不存在的 MCP 服务',
     en: 'The pi agent configuration includes an MCP server that no longer exists',
   },
+  'error.piAgentMacroLimit': {
+    zh: '快捷提示词最多 {max} 条',
+    en: 'At most {max} quick prompts are allowed',
+  },
   'error.missingKind': { zh: '缺少 kind', en: 'Missing kind' },
   'error.temporaryConfig': { zh: '临时配置', en: 'Temporary configuration' },
   'error.invalidTransport': {

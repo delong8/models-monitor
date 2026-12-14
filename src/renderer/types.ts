@@ -115,10 +115,18 @@ export interface McpTestResponse {
   record: McpCallRecord;
 }
 
+export interface PiAgentMacroPrompt {
+  id: string;
+  title: string;
+  prompt: string;
+}
+
 export interface PiAgentConfig {
   providerId: string | null;
   model: string;
   mcpServerIds: string[];
+  systemPrompt: string;
+  macroPrompts: PiAgentMacroPrompt[];
 }
 
 export interface PiAgentSettingsResponse {
