@@ -59,3 +59,12 @@ Electron desktop app for configuring LLM providers over OpenAI Chat Completions 
 
 ## Docs
 Update `README.md` for endpoint, schema, packaging, or user-visible workflow changes. `electron-builder.yml` is the authoritative packaging config.
+
+## Release builds
+
+For each release, capture the local build date (`date +%y%m%d`) and the short hash of the commit being built (`git rev-parse --short HEAD`) once. Use the same values for both release filenames in `release/`:
+
+- macOS: `models-monitor-{YYMMDD}-{COMMIT SHORT HASH}-mac-arm64.dmg`
+- Windows: `models-monitor-{YYMMDD}-{COMMIT SHORT HASH}-windows-amd64.dmg`
+
+The Windows target currently produces a portable ZIP. Do not rename ZIP bytes to simulate a DMG. Confirm the intended Windows package format before publishing if the build output differs from the naming rule.
