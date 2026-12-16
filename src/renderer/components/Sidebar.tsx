@@ -30,6 +30,8 @@ interface SidebarProps {
   onNewMcp: () => void;
   onEditMcp: (server: McpServerConfig) => void;
   onDeleteMcp: (id: string) => void;
+  onExportMcp: () => void;
+  onImportMcp: (file: File) => void;
   themeLabel: string;
   onOpenSettings: () => void;
   piAgentSummary: string;
@@ -121,6 +123,7 @@ function mcpSummary(server: McpServerConfig, t: TFunction): string {
 
 export function Sidebar(props: SidebarProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const mcpFileInput = useRef<HTMLInputElement>(null);
   const { t, language } = useI18n();
 
   return (
@@ -384,6 +387,38 @@ export function Sidebar(props: SidebarProps) {
             >
               {t('sidebar.newMcp')}
             </button>
+            <div className="sidebar-actions-row cols-2">
+              <button
+                id="btn-export-mcp"
+                className="btn btn-sm"
+                type="button"
+                title={t('sidebar.exportMcpTitle')}
+                onClick={props.onExportMcp}
+              >
+                {t('sidebar.export')}
+              </button>
+              <button
+                id="btn-import-mcp"
+                className="btn btn-sm"
+                type="button"
+                title={t('sidebar.importMcpTitle')}
+                onClick={() => mcpFileInput.current?.click()}
+              >
+                {t('sidebar.import')}
+              </button>
+            </div>
+            <input
+              ref={mcpFileInput}
+              id="import-mcp-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) props.onImportMcp(file);
+              }}
+            />
           </div>
         </div>
       )}

@@ -74,6 +74,11 @@ export interface McpServersResponse {
   servers: McpServerConfig[];
 }
 
+export interface McpImportResult {
+  imported: number;
+  skipped: number;
+}
+
 export interface McpHandshake {
   ok: boolean;
   protocolVersion?: string;

@@ -23,6 +23,7 @@ import type {
   ImportResult,
   McpCallRecord,
   McpHistoryResponse,
+  McpImportResult,
   McpServerConfig,
   McpServersResponse,
   McpTestResponse,
@@ -1127,6 +1128,82 @@ export function App() {
     }
   };
 
+  const exportMcpServers = async () => {
+    if (mcpServers.length === 0) {
+      notify(t('app.noMcpToExport'), 'warn');
+      return;
+    }
+
+    const includesSecrets = mcpServers.some(
+      (server) => Object.keys(server.env).length > 0 || Object.keys(server.headers).length > 0,
+    );
+    if (includesSecrets && !window.confirm(t('app.mcpExportWarning'))) return;
+
+    try {
+      const response = await fetch('/api/mcp-servers/export', {
+        headers: { 'Accept-Language': language },
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || t('app.exportFailedHttp', { status: response.status }));
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `models-monitor-mcp-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      notify(t('app.mcpExported'), 'ok');
+    } catch (err) {
+      notify(errorMessage(err), 'error');
+    }
+  };
+
+  const importMcpServers = async (file: File) => {
+    try {
+      const text = await file.text();
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(t('app.invalidJsonFile'));
+      }
+
+      const list = Array.isArray(data) ? data : (data as { servers?: unknown })?.servers;
+      if (!Array.isArray(list) || list.length === 0) {
+        throw new Error(t('app.noMcpInFile'));
+      }
+      if (list.length > 200) {
+        throw new Error(t('app.tooManyMcpServers'));
+      }
+
+      if (!window.confirm(t('app.confirmMcpImport', { count: list.length }))) return;
+
+      const result = await api<McpImportResult>('/api/mcp-servers/import', {
+        method: 'POST',
+        body: JSON.stringify({ servers: list }),
+      });
+
+      await fetchMcpServers();
+      setSidebarTab('mcp');
+      notify(
+        result.imported > 0
+          ? t('app.mcpImportDone', {
+              imported: result.imported,
+              skipped: result.skipped,
+            })
+          : t('app.mcpImportSkipped', { skipped: result.skipped }),
+        result.imported > 0 ? 'ok' : 'warn',
+      );
+    } catch (err) {
+      notify(t('app.mcpImportFailed', { error: errorMessage(err) }), 'error');
+    }
+  };
+
   const testAllProviders = async () => {
     if (providers.length === 0) {
       notify(t('app.noProvidersToCheck'), 'warn');
@@ -1222,6 +1299,8 @@ export function App() {
           onNewMcp={() => openMcpDrawer(null)}
           onEditMcp={openMcpDrawer}
           onDeleteMcp={(id) => void deleteMcpServer(id)}
+          onExportMcp={() => void exportMcpServers()}
+          onImportMcp={(file) => void importMcpServers(file)}
           themeLabel={themeLabel(themePreference, t)}
           onOpenSettings={() => setSettingsOpen(true)}
           piAgentSummary={piAgentSummary}

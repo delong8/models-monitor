@@ -60,7 +60,7 @@ pnpm pack               # release/*-unpacked，便于本地调试
 | --- | --- |
 | 左栏顶部 | `Providers` / `MCP` 标签页 |
 | 左栏列表 | Provider 或 MCP 服务列表，行内提供编辑与删除 |
-| 左栏底部 | Providers 模式：新建 Provider、导出配置、导入配置、检测全部；MCP 模式：新建 MCP 服务 |
+| 左栏底部 | Providers 模式：新建 Provider、导出配置、导入配置、检测全部；MCP 模式：新建 MCP 服务、导出配置、导入配置 |
 | 左栏底部上方 | **pi agent** 入口，显示当前模型或「未配置」 |
 | 左栏最底部 | 全局设置：主题、界面语言与 pi agent 配置 |
 | 中间 | Providers 模式：模型表格；MCP 模式：服务信息与调用测试表单 |
@@ -229,7 +229,7 @@ MCP 配置抽屉中，环境变量与请求头的值在列表页只显示名称�
 
 每次调用写入 `mcpHistory`，包括方法、延迟、HTTP 状态、握手协议版本 / 会话、脱敏请求头、请求体与原始响应（响应体上限 256KB）。右侧调用记录支持 20 条 / 页分页、清空与详情查看；HTTP / SSE 记录支持复制 cURL。
 
-> stdio 测试会实际执行配置的本地命令；HTTP / SSE 测试会把请求发送到配置的服务 URL。MCP 配置（含环境变量与请求头）与调用记录只保存在本机 `providers.json`，暂不包含在「导出配置」文件中。
+> stdio 测试会实际执行配置的本地命令；HTTP / SSE 测试会把请求发送到配置的服务 URL。MCP 配置（含环境变量与请求头）与调用记录只保存在本机 `providers.json`。MCP 面板的「导出配置 / 导入配置」可以单独备份与恢复 MCP 配置，但调用记录不在导出范围内。
 
 ## pi agent
 
@@ -319,7 +319,34 @@ Electron 原生窗口外观（标题栏与系统控件）会同步切换；选�
 - **导出配置**：把全部 Provider（名称、协议、Base URL、API Key）及其模型列表下载为 `models-monitor-config-YYYY-MM-DD.json`。文件格式为 `{ format: "models-monitor/config", version: 2, exportedAt, providers }`，包含明文 Key，导出前会二次确认。
 - **导入配置**：选择该 JSON 文件即可恢复。Provider 按「协议 + Base URL + 名称」合并；已有 Provider 不会被覆盖，只补齐缺失的模型；不会删除现有数据。兼容旧版（`version: 1`，Provider 内嵌 `model`）文件。
 
-配置本身会自动写入数据目录下的 `providers.json`。导出只用于备份或迁移，不包含测试历史、MCP 配置与 pi agent 配置。
+### MCP 配置
+
+左栏切到 `MCP` 标签后，底部的「导出配置 / 导入配置」使用独立的 MCP 文件格式，导出与导入的结构完全一致：
+
+```jsonc
+{
+  "format": "models-monitor/mcp",
+  "version": 1,
+  "exportedAt": "2026-12-15T07:20:15.712Z",
+  "servers": [
+    {
+      "name": "local-fs",
+      "description": "filesystem tools",
+      "transport": "stdio",          // stdio / sse / http
+      "command": "npx",              // stdio
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": { "API_TOKEN": "…" },   // stdio
+      "url": "",                     // sse / http
+      "headers": {}                  // sse / http
+    }
+  ]
+}
+```
+
+- **导出**：下载为 `models-monitor-mcp-YYYY-MM-DD.json`，包含环境变量与请求头明文，导出前会二次确认。
+- **导入**：按「名称 + 传输方式 + 命令 / URL」去重；已存在的配置会跳过，不会覆盖或删除现有数据。文件结构不合法时会指出是第几项出错。
+
+配置本身会自动写入数据目录下的 `providers.json`。Provider 导出不包含测试历史、MCP 配置与 pi agent 配置；MCP 导出不包含调用记录。
 
 ## 使用内置 mock
 
@@ -371,6 +398,8 @@ mock 同时实现 `/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/
 | `POST` | `/api/providers/:id/models` | 手动添加模型，body：`{ name }`；重复时返回已有记录（`created: false`） |
 | `DELETE` | `/api/models/:id` | 移除模型记录 |
 | `GET` | `/api/mcp-servers` | MCP 服务配置列表 |
+| `GET` | `/api/mcp-servers/export` | 导出全部 MCP 配置（含环境变量与请求头），格式 `{ format: "models-monitor/mcp", version: 1, exportedAt, servers }` |
+| `POST` | `/api/mcp-servers/import` | 导入 MCP 配置并合并，body：`{ servers: [...] }`，返回 `{ imported, skipped }` |
 | `POST` | `/api/mcp-servers` | 新建 MCP 配置，body：`{ name, transport, description?, command?, args?, env?, url?, headers? }` |
 | `PUT` | `/api/mcp-servers/:id` | 更新 MCP 配置（整体替换） |
 | `DELETE` | `/api/mcp-servers/:id` | 删除 MCP 配置及其调用记录 |
@@ -473,7 +502,7 @@ mock 同时实现 `/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/
 
 文件 `version` 为 6。旧版数据（包括 version 1 的 Provider 内嵌 `model`）会在启动时自动迁移，并补齐缺少的 `mcpServers`、`mcpHistory`、`piAgent` 与提示词字段。
 
-「导出配置」使用独立的文件格式（`models-monitor/config`，`version: 2`），只包含 Provider 与模型，不包含历史、MCP 与 pi agent 配置。
+导出使用两套独立格式：`models-monitor/config`（`version: 2`，Provider 与模型）与 `models-monitor/mcp`（`version: 1`，MCP 服务配置）。两者都不包含历史记录与 pi agent 配置。
 
 ## 目录结构
 

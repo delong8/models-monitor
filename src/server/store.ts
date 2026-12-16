@@ -441,6 +441,43 @@ export class ProviderStore {
     return true;
   }
 
+  /**
+   * Adds MCP servers from an exported MCP config file. An entry matching an
+   * existing server (same name, transport and command/URL) is skipped, so
+   * importing the same file twice is a no-op.
+   */
+  async importMcpServers(
+    inputs: McpServerInput[],
+  ): Promise<{ imported: number; skipped: number }> {
+    const now = new Date().toISOString();
+    let imported = 0;
+    let skipped = 0;
+
+    for (const input of inputs) {
+      const existing = this.mcpServers.find(
+        (entry) =>
+          entry.name === input.name &&
+          entry.transport === input.transport &&
+          (input.transport === 'stdio' ? entry.command === input.command : entry.url === input.url),
+      );
+      if (existing) {
+        skipped += 1;
+        continue;
+      }
+
+      this.mcpServers.unshift({
+        id: randomUUID(),
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+      });
+      imported += 1;
+    }
+
+    if (imported > 0) await this.persist();
+    return { imported, skipped };
+  }
+
   mcpHistoryList(serverId: string, limit = 20, offset = 0): McpCallRecord[] {
     const size = Math.max(1, Math.min(limit, HISTORY_LIMIT));
     const start = Math.max(0, offset);

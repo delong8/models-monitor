@@ -245,6 +245,46 @@ const piAgentSettingsSchema = {
   },
 } as const;
 
+const mcpImportBodySchema = {
+  type: 'object',
+  required: ['servers'],
+  additionalProperties: false,
+  properties: {
+    servers: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 200,
+      items: {
+        type: 'object',
+        required: ['name', 'transport'],
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          transport: { type: 'string', enum: ['stdio', 'sse', 'http'] },
+          command: { type: 'string' },
+          args: {
+            type: 'array',
+            maxItems: 100,
+            items: { type: 'string', maxLength: 1000 },
+          },
+          env: {
+            type: 'object',
+            maxProperties: 50,
+            additionalProperties: { type: 'string', maxLength: 4000 },
+          },
+          url: { type: 'string' },
+          headers: {
+            type: 'object',
+            maxProperties: 50,
+            additionalProperties: { type: 'string', maxLength: 4000 },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 const piAgentChatSchema = {
   type: 'object',
   required: ['message'],
@@ -899,6 +939,54 @@ export async function registerApiRoutes(
   app.get('/api/mcp-servers', async () => ({
     servers: store.listMcpServers(),
   }));
+
+  app.get('/api/mcp-servers/export', async (_request, reply) => {
+    const exportedAt = new Date().toISOString();
+    const payload = {
+      format: 'models-monitor/mcp',
+      version: 1,
+      exportedAt,
+      servers: store.listMcpServers().map((server) => ({
+        name: server.name,
+        description: server.description,
+        transport: server.transport,
+        command: server.command,
+        args: [...server.args],
+        env: { ...server.env },
+        url: server.url,
+        headers: { ...server.headers },
+      })),
+    };
+    const filename = `models-monitor-mcp-${exportedAt.slice(0, 10)}.json`;
+
+    return reply
+      .header('content-type', 'application/json; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${filename}"`)
+      .send(JSON.stringify(payload, null, 2));
+  });
+
+  app.post<{ Body: { servers: McpServerBody[] } }>(
+    '/api/mcp-servers/import',
+    { schema: { body: mcpImportBodySchema } },
+    async (request) => {
+      const entries = request.body?.servers ?? [];
+      const inputs = entries.map((entry, index) => {
+        try {
+          return parseMcpServerInput(entry);
+        } catch (err) {
+          if (err instanceof HttpError) {
+            throw new HttpError(
+              400,
+              t('error.importEntry', { index: index + 1, message: err.message }),
+            );
+          }
+          throw err;
+        }
+      });
+
+      return store.importMcpServers(inputs);
+    },
+  );
 
   app.post<{ Body: McpServerBody }>(
     '/api/mcp-servers',
