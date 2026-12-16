@@ -44,14 +44,14 @@ pnpm start:server # 可选：只启动 Fastify 服务（127.0.0.1:8787）
 
 ```bash
 pnpm dist:mac           # release/models-monitor-<version>-mac-arm64.dmg
-pnpm dist:win           # release/models-monitor-<version>-win-x64.zip（便携版）
-pnpm dist:win:installer # Windows NSIS 安装包
+pnpm dist:win           # Windows x64 NSIS 安装包（.exe）
+pnpm dist:win:installer # 同 pnpm dist:win
 pnpm pack               # release/*-unpacked，便于本地调试
 ```
 
 - macOS 包为 Apple Silicon（arm64），未签名；首次打开可能需要在「系统设置 → 隐私与安全性」中允许。
-- Windows 便携版为 x64 zip，解压后运行 `Models Monitor.exe`；安装包同样未签名，SmartScreen 可能提示。
-- 在 Apple Silicon Mac 上交叉编译 NSIS 安装包需要 Rosetta 2；没有 Rosetta 时使用便携版 zip，或在 Windows 上执行 `pnpm dist:win:installer`。
+- Windows x64：运行 `.exe` 安装包，按向导选择安装目录。安装包未签名，SmartScreen 可能提示。
+- 在 Apple Silicon Mac 上交叉编译 NSIS 安装包需要 Rosetta 2；没有 Rosetta 时可在 Windows 上执行 `pnpm dist:win`。
 - 产物位于 `release/`，已加入 `.gitignore`。构建结束后自动执行 `clean:release`，只保留最终的 `.dmg` / `.exe` / `.zip` 安装包。
 
 ## 界面导览

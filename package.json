@@ -18,11 +18,11 @@
     "start:server": "node dist/server/server.js",
     "pack": "pnpm build && electron-builder --dir",
     "dist:mac": "pnpm build && electron-builder --mac && pnpm clean:release",
-    "dist:win": "pnpm build && electron-builder --win zip --x64 && pnpm clean:release",
+    "dist:win": "pnpm build && electron-builder --win nsis --x64 && pnpm clean:release",
     "dist": "pnpm dist:mac && pnpm dist:win",
     "mock": "node scripts/mock-provider.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "dist:win:installer": "pnpm build && electron-builder --win nsis --x64 && pnpm clean:release",
+    "dist:win:installer": "pnpm dist:win",
     "clean:release": "node scripts/clean-release.mjs"
   },
   "engines": {
